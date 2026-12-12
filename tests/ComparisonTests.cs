@@ -45,6 +45,33 @@ public sealed class ComparisonTests : IDisposable
     }
 
     [Fact]
+    public void TrimmedWordComparisonMatchesFullSubsequenceTable()
+    {
+        var random = new Random(171);
+        PdfComparison.Word[] Words() =>
+            Enumerable.Range(0, random.Next(20))
+                .Select(i => new PdfComparison.Word("abc"[random.Next(3)].ToString(), i, 0))
+                .ToArray();
+
+        for (int trial = 0; trial < 5000; trial++)
+        {
+            var a = Words();
+            var b = Words();
+            var table = new int[a.Length + 1, b.Length + 1];
+            for (int i = 1; i <= a.Length; i++)
+            {
+                for (int j = 1; j <= b.Length; j++)
+                {
+                    table[i, j] = a[i - 1].Text == b[j - 1].Text
+                        ? table[i - 1, j - 1] + 1
+                        : Math.Max(table[i, j - 1], table[i - 1, j]);
+                }
+            }
+            Assert.Equal(table[a.Length, b.Length], PdfComparison.CommonSubsequenceLength(a, b));
+        }
+    }
+
+    [Fact]
     public void ScoresSharedPagesAndKeepsBothPageCounts()
     {
         Assert.Equal(new Comparison(1, 2, 100, 0, 100), PdfComparison.Compare(Draw(), Draw(2)));

@@ -83,20 +83,38 @@ public static class PdfComparison
         CancellationToken cancellationToken
     )
     {
-        var previous = new int[b.Count + 1];
-        var current = new int[b.Count + 1];
-        for (int i = 1; i <= a.Count; i++)
+        int start = 0, endA = a.Count, endB = b.Count;
+        while (start < endA && start < endB && a[start].Text == b[start].Text)
+        {
+            start++;
+        }
+        while (endA > start && endB > start && a[endA - 1].Text == b[endB - 1].Text)
+        {
+            endA--;
+            endB--;
+        }
+
+        int common = start + (a.Count - endA);
+        if (start == endA || start == endB)
+        {
+            return common;
+        }
+        int width = endB - start;
+        var previous = new int[width + 1];
+        var current = new int[width + 1];
+        for (int i = start; i < endA; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            for (int j = 1; j <= b.Count; j++)
+            string word = a[i].Text;
+            for (int j = 1; j <= width; j++)
             {
-                current[j] = string.Equals(a[i - 1].Text, b[j - 1].Text, StringComparison.Ordinal)
+                current[j] = word == b[start + j - 1].Text
                     ? previous[j - 1] + 1
                     : Math.Max(previous[j], current[j - 1]);
             }
             (previous, current) = (current, previous);
         }
-        return previous[b.Count];
+        return common + previous[width];
     }
 
     /// <summary>The distance between the top-left corners of each word of two or more characters
