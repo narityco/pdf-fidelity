@@ -1,0 +1,191 @@
+namespace Narity.PdfFidelity;
+
+/// <summary>Page counts, text and ink percentages, and median unique-word drift in points.</summary>
+public sealed record Comparison(int ReferencePages, int CandidatePages, double Text, double? Drift, double Ink);
+
+public static class PdfComparison
+{
+    // Text and position use 30 shared pages. Ink uses 10 because rasterization costs more.
+    private const int TextPages = 30;
+    private const int InkPages = 10;
+
+    /// <summary>Compares the shared pages of two PDFs. Text matches words in line order, across each baseline.
+    /// Drift measures words occurring once per page in both PDFs. Ink measures coverage within 1 pt at 72 dpi.</summary>
+    public static Comparison Compare(byte[] reference, byte[] candidate)
+    {
+        int referencePages = PageCount(reference);
+        int candidatePages = PageCount(candidate);
+        int shared = Math.Min(referencePages, candidatePages);
+        if (shared == 0)
+        {
+            return new Comparison(referencePages, candidatePages, 0, null, 0);
+        }
+
+        List<List<Word>> referenceWords = LineWords(reference, Math.Min(shared, TextPages));
+        List<List<Word>> candidateWords = LineWords(candidate, Math.Min(shared, TextPages));
+        long matched = 0;
+        long total = 0;
+        var distances = new List<double>();
+        for (int page = 0; page < Math.Min(referenceWords.Count, candidateWords.Count); page++)
+        {
+            List<Word> a = referenceWords[page];
+            List<Word> b = candidateWords[page];
+            total += Math.Max(a.Count, b.Count);
+            matched += CommonSubsequenceLength(a, b);
+            distances.AddRange(UniqueWordDistances(a, b));
+        }
+
+        List<Gray> referenceInk = Rasterize(reference, Math.Min(shared, InkPages));
+        List<Gray> candidateInk = Rasterize(candidate, Math.Min(shared, InkPages));
+        return new Comparison(
+            referencePages,
+            candidatePages,
+            total == 0 ? 100 : 100.0 * matched / total,
+            Median(distances),
+            100 * InkF1(referenceInk, candidateInk)
+        );
+    }
+
+    public sealed record Word(string Text, double X, double Y);
+
+    private static int PageCount(byte[] pdf) => PdfInspection.PageCount(pdf);
+
+    public static List<List<Word>> LineWords(byte[] pdf, int pages) =>
+        [
+            .. PdfInspection
+                .LineWords(pdf, pages)
+                .Select(page => page.Select(word => new Word(word.Text, word.XMin, word.YMin)).ToList()),
+        ];
+
+    /// <summary>The length of the longest common subsequence of the two pages' word texts.</summary>
+    public static int CommonSubsequenceLength(IReadOnlyList<Word> a, IReadOnlyList<Word> b)
+    {
+        var previous = new int[b.Count + 1];
+        var current = new int[b.Count + 1];
+        for (int i = 1; i <= a.Count; i++)
+        {
+            for (int j = 1; j <= b.Count; j++)
+            {
+                current[j] = string.Equals(a[i - 1].Text, b[j - 1].Text, StringComparison.Ordinal)
+                    ? previous[j - 1] + 1
+                    : Math.Max(previous[j], current[j - 1]);
+            }
+            (previous, current) = (current, previous);
+        }
+        return previous[b.Count];
+    }
+
+    /// <summary>The distance between the top-left corners of each word of two or more characters
+    /// that occurs exactly once on the page in both lists.</summary>
+    public static IEnumerable<double> UniqueWordDistances(IReadOnlyList<Word> a, IReadOnlyList<Word> b)
+    {
+        Dictionary<string, Word> uniqueB = b.GroupBy(w => w.Text, StringComparer.Ordinal)
+            .Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        return a.GroupBy(w => w.Text, StringComparer.Ordinal)
+            .Where(g => g.Key.Length > 1 && g.Count() == 1 && uniqueB.ContainsKey(g.Key))
+            .Select(g =>
+                Math.Sqrt(Math.Pow(uniqueB[g.Key].X - g.First().X, 2) + Math.Pow(uniqueB[g.Key].Y - g.First().Y, 2))
+            );
+    }
+
+    public static double? Median(List<double> values)
+    {
+        if (values.Count == 0)
+        {
+            return null;
+        }
+        values.Sort();
+        int middle = values.Count / 2;
+        return values.Count % 2 == 1 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+    }
+
+    /// <summary>A grayscale page, one byte per pixel, row by row.</summary>
+    public sealed record Gray(int Width, int Height, byte[] Pixels);
+
+    private static List<Gray> Rasterize(byte[] pdf, int pages) => PdfInspection.Rasterize(pdf, pages);
+
+    /// <summary>The F1 score of ink agreement over all page pairs. A pixel darker than 160 is ink.
+    /// One side's ink counts as covered when the other side has ink within one pixel, so a 1 pt
+    /// shift still agrees. Pages crop to their shared size.</summary>
+    public static double InkF1(IReadOnlyList<Gray> reference, IReadOnlyList<Gray> candidate)
+    {
+        InkCounts sum = default;
+        for (int page = 0; page < Math.Min(reference.Count, candidate.Count); page++)
+        {
+            sum += MeasureInk(reference[page], candidate[page]);
+        }
+        return sum.F1;
+    }
+
+    internal readonly record struct InkCounts(
+        long Reference,
+        long Candidate,
+        long MatchedReference,
+        long MatchedCandidate
+    )
+    {
+        internal double F1
+        {
+            get
+            {
+                double recall = Reference == 0 ? 1 : (double)MatchedReference / Reference;
+                double precision = Candidate == 0 ? 1 : (double)MatchedCandidate / Candidate;
+                return recall + precision == 0 ? 0 : 2 * recall * precision / (recall + precision);
+            }
+        }
+
+        public static InkCounts operator +(InkCounts a, InkCounts b) =>
+            new(
+                a.Reference + b.Reference,
+                a.Candidate + b.Candidate,
+                a.MatchedReference + b.MatchedReference,
+                a.MatchedCandidate + b.MatchedCandidate
+            );
+    }
+
+    internal static InkCounts MeasureInk(Gray a, Gray b)
+    {
+        long referenceInk = 0;
+        long candidateInk = 0;
+        long referenceCovered = 0;
+        long candidateCovered = 0;
+        int width = Math.Min(a.Width, b.Width);
+        int height = Math.Min(a.Height, b.Height);
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if (IsInk(a, x, y))
+                {
+                    referenceInk++;
+                    referenceCovered += HasInkNear(b, x, y, width, height) ? 1 : 0;
+                }
+                if (IsInk(b, x, y))
+                {
+                    candidateInk++;
+                    candidateCovered += HasInkNear(a, x, y, width, height) ? 1 : 0;
+                }
+            }
+        }
+
+        return new InkCounts(referenceInk, candidateInk, referenceCovered, candidateCovered);
+    }
+
+    private static bool IsInk(Gray page, int x, int y) => page.Pixels[(y * page.Width) + x] < 160;
+
+    private static bool HasInkNear(Gray page, int x, int y, int width, int height)
+    {
+        for (int ny = Math.Max(0, y - 1); ny <= Math.Min(height - 1, y + 1); ny++)
+        {
+            for (int nx = Math.Max(0, x - 1); nx <= Math.Min(width - 1, x + 1); nx++)
+            {
+                if (IsInk(page, nx, ny))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+}

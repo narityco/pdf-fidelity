@@ -1,0 +1,18 @@
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build PdfFidelity.slnx -c Release
+      - run: dotnet test PdfFidelity.slnx -c Release --no-build
+      - run: dotnet pack src/Narity.PdfFidelity -c Release --no-build

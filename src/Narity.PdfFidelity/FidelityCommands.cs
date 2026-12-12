@@ -1,0 +1,223 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Narity.PdfFidelity;
+
+[System.ComponentModel.Localizable(false)]
+public static class FidelityCommands
+{
+    private static readonly JsonSerializerOptions PayloadOptions = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static string MetricRow(PdfPair pair, Comparison comparison)
+    {
+        PdfPair.ValidateId(pair.Id);
+        string drift = comparison.Drift?.ToString("0.00", CultureInfo.InvariantCulture) ?? "none";
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"METRIC\t{pair.Id}\t{comparison.ReferencePages}\t{comparison.CandidatePages}\t{comparison.Text:0.0}\t{drift}\t{comparison.Ink:0.0}"
+        );
+    }
+
+    public static IReadOnlyDictionary<string, JsonObject> ReadMetrics(string work)
+    {
+        var metrics = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (string line in File.ReadLines(Path.Combine(work, "metrics.tsv")))
+        {
+            string[] fields = line.Split('\t');
+            if (fields.Length != 7 || fields[0] != "METRIC")
+            {
+                throw new InvalidDataException("Expected seven fields in each METRIC row.");
+            }
+            PdfPair.ValidateId(fields[1]);
+            if (metrics.ContainsKey(fields[1]))
+            {
+                throw new InvalidDataException("Duplicate report metrics.");
+            }
+            metrics[fields[1]] = new JsonObject
+            {
+                ["cpages"] = Integer(fields[2]),
+                ["rpages"] = Integer(fields[3]),
+                ["text"] = Number(fields[4]),
+                ["drift"] = fields[5] == "none" ? null : Number(fields[5]),
+                ["ink"] = Number(fields[6]),
+            };
+        }
+        return metrics;
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Globalization",
+        "CA1303:Do not pass literals as localized parameters",
+        Justification = "The command-line interface uses stable English diagnostics for automation."
+    )]
+    public static async Task BuildAsync(
+        string work,
+        IReadOnlyList<PdfPair> reports,
+        (JsonArray Rows, JsonObject Summary)? corpus,
+        CancellationToken cancellationToken
+    )
+    {
+        PdfPair.Validate(reports);
+        var metrics = ReadMetrics(work);
+        var (rows, summary) = corpus ?? (new JsonArray(), new JsonObject());
+        var samples = new JsonArray();
+        var plates = new JsonObject();
+        (string Suffix, string Key)[] views = [("", "overlay"), ("-ref", "reference"), ("-ours", "candidate")];
+        foreach (PdfPair report in reports)
+        {
+            string id = report.Id;
+            int pages = Directory.GetFiles(Path.Combine(work, "diff-" + id), "page*-c-overlay.png").Length;
+            if (pages == 0)
+            {
+                throw new InvalidDataException("Missing overlay pages for report " + id + ".");
+            }
+            if (!metrics.TryGetValue(id, out JsonObject? reportMetrics))
+            {
+                throw new InvalidDataException("Missing metrics for report " + id + ".");
+            }
+            if (pages != Math.Min(reportMetrics["cpages"]!.GetValue<int>(), reportMetrics["rpages"]!.GetValue<int>()))
+            {
+                throw new InvalidDataException("Overlay page count differs from shared pages for " + id + ".");
+            }
+            var sample = new JsonObject
+            {
+                ["id"] = id,
+                ["short"] = report.Short ?? id,
+                ["orient"] = report.Orient ?? "",
+                ["note"] = report.Note ?? "",
+            };
+            foreach (var metric in reportMetrics)
+            {
+                sample[metric.Key] = metric.Value?.DeepClone();
+            }
+
+            sample["pages"] = pages;
+            sample["ref"] = Path.GetFileName(report.Reference);
+            sample["name"] = Path.GetFileName(report.Candidate);
+            samples.Add(sample);
+            for (int page = 1; page <= pages; page++)
+            {
+                foreach (var view in views)
+                {
+                    plates[FormattableString.Invariant($"{id}-{page}-{view.Key}")] = DataUri(
+                        Path.Combine(work, "web", FormattableString.Invariant($"{id}-page{page}{view.Suffix}.jpg"))
+                    );
+                }
+            }
+        }
+        var gallery = new JsonArray();
+        var shots = new JsonObject();
+        string index = Path.Combine(work, "corpus-index.tsv");
+        if (corpus is not null && File.Exists(index))
+        {
+            foreach (string line in await File.ReadAllLinesAsync(index, cancellationToken).ConfigureAwait(false))
+            {
+                string[] fields = line.Split('\t');
+                ValidateIndexRow(fields);
+                if (fields[3] != "OK" || !File.Exists(Path.Combine(work, "corpusweb", fields[2] + ".jpg")))
+                {
+                    continue;
+                }
+
+                JsonObject? measured = rows.OfType<JsonObject>()
+                    .FirstOrDefault(row => Text(row, "c") == fields[0] && Text(row, "p") == fields[1]);
+                var entry = new JsonObject
+                {
+                    ["c"] = fields[0],
+                    ["p"] = fields[1],
+                    ["s"] = fields[2],
+                };
+                foreach (string key in new[] { "t", "d", "i", "cp", "rp" })
+                {
+                    entry[key] = measured?[key]?.DeepClone();
+                }
+
+                gallery.Add(entry);
+                foreach (var view in views)
+                {
+                    string path = Path.Combine(work, "corpusweb", fields[2] + view.Suffix + ".jpg");
+                    if (File.Exists(path))
+                    {
+                        shots[fields[2] + "-" + view.Key] = DataUri(path);
+                    }
+                }
+            }
+            Console.WriteLine(
+                FormattableString.Invariant($"  corpus gallery: {gallery.Count} reports, {shots.Count} images")
+            );
+        }
+        string findingsPath = Path.Combine(work, "findings.json");
+        JsonNode findings = File.Exists(findingsPath)
+            ? JsonNode.Parse(await File.ReadAllTextAsync(findingsPath, cancellationToken).ConfigureAwait(false))
+                ?? new JsonArray()
+            : new JsonArray();
+        if (findings.AsArray().Count == 0)
+        {
+            Console.WriteLine("  note: no findings.json — the page ships without the findings section");
+        }
+
+        var payload = new JsonObject
+        {
+            ["plates"] = plates,
+            ["rows"] = rows,
+            ["samples"] = samples,
+            ["summary"] = summary,
+            ["findings"] = findings,
+            ["meta"] = new JsonObject
+            {
+                ["built"] = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            },
+            ["gallery"] = gallery,
+            ["shots"] = shots,
+        };
+        string output = Path.Combine(work, "fidelity.html");
+        using Stream templateStream = typeof(FidelityCommands).Assembly.GetManifestResourceStream(
+            "Narity.PdfFidelity.template.html"
+        ) ?? throw new InvalidDataException("Missing HTML template.");
+        using var templateReader = new StreamReader(templateStream);
+        string template = await templateReader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(
+                output,
+                template.Replace(
+                    "__PAYLOAD__",
+                    payload
+                        .ToJsonString(PayloadOptions)
+                        .Replace("<", "\\u003c", StringComparison.Ordinal)
+                        .Replace(">", "\\u003e", StringComparison.Ordinal),
+                    StringComparison.Ordinal
+                ),
+                new UTF8Encoding(false),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        long bytes = new FileInfo(output).Length;
+        Console.WriteLine(FormattableString.Invariant($"  {output}  {bytes / 1e6:F1} MB"));
+        if (bytes > 15_000_000)
+        {
+            Console.WriteLine("  The report exceeds 15 MB. Consider comparing fewer pairs at a time.");
+        }
+    }
+
+    public static void ValidateIndexRow(string[] fields)
+    {
+        if (fields.Length != 4)
+        {
+            throw new InvalidDataException("Expected four fields in each corpus index row.");
+        }
+        PdfPair.ValidateId(fields[2]);
+    }
+
+    private static string DataUri(string path) =>
+        "data:image/jpeg;base64," + Convert.ToBase64String(File.ReadAllBytes(path));
+
+    private static int Integer(string value) => int.Parse(value, CultureInfo.InvariantCulture);
+
+    private static double Number(string value) => double.Parse(value, CultureInfo.InvariantCulture);
+
+    private static string Text(JsonObject row, string key) => row[key]?.GetValue<string>() ?? "";
+}

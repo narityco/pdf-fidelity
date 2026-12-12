@@ -1,0 +1,544 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF fidelity</title>
+<style>
+:root{
+  --bg:#F5F6FA; --surface:#FFFFFF; --surface2:#EBEEF6; --line:#DBDFEB;
+  --ink:#13161D; --ink2:#545C70; --ink3:#7C8497;
+  --accent:#2F35C4; --accent-soft:#E5E7FA;
+  --good:#136F4C; --warn:#8A5E00; --bad:#A93520;
+  --good-soft:#DCF0E7; --warn-soft:#F7ECD4; --bad-soft:#F7E2DC;
+  --plate:#FFFFFF;
+  --sans:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --cond:"IBM Plex Sans Condensed","IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0D1016; --surface:#151A23; --surface2:#1E2532; --line:#2B3342;
+    --ink:#E7EAF2; --ink2:#9AA3B6; --ink3:#7A8397;
+    --accent:#888EFF; --accent-soft:#232945;
+    --good:#4FBF8F; --warn:#D9A436; --bad:#E4785F;
+    --good-soft:#12301F; --warn-soft:#332714; --bad-soft:#35201A;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0D1016; --surface:#151A23; --surface2:#1E2532; --line:#2B3342;
+  --ink:#E7EAF2; --ink2:#9AA3B6; --ink3:#7A8397;
+  --accent:#888EFF; --accent-soft:#232945;
+  --good:#4FBF8F; --warn:#D9A436; --bad:#E4785F;
+  --good-soft:#12301F; --warn-soft:#332714; --bad-soft:#35201A;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.55 var(--sans);
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1180px;margin:0 auto;padding-inline:20px;padding-block:0 72px}
+h1,h2,h3{margin:0;font-family:var(--cond);text-wrap:balance;letter-spacing:-.01em}
+code{font-family:var(--mono);font-size:.9em;background:var(--surface2);
+  padding:.1em .35em;border-radius:3px}
+
+/* masthead */
+.mast{padding-block:44px 30px;border-bottom:2px solid var(--ink)}
+.eyebrow{font-family:var(--mono);font-size:11.5px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--ink2)}
+.mast h1{font-size:clamp(34px,6vw,50px);font-weight:700;line-height:1.02;margin-top:10px}
+.mast p{margin:14px 0 0;max-width:62ch;color:var(--ink2);font-size:16px}
+.mast p b{color:var(--ink);font-weight:600}
+
+/* section frame */
+section{margin-top:52px}
+.shead{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;
+  padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:22px}
+.shead h2{font-size:23px;font-weight:600}
+.shead .hint{color:var(--ink3);font-size:13.5px}
+
+/* sample cards */
+.samples{display:grid;grid-template-columns:repeat(auto-fit,minmax(272px,1fr));gap:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;
+  padding:18px 18px 16px;display:flex;flex-direction:column;gap:13px}
+.card .top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.card h3{font-size:18px;font-weight:600}
+.card .file{font-family:var(--mono);font-size:11px;color:var(--ink3);
+  word-break:break-all;margin-top:3px}
+.card .note{font-size:13px;color:var(--ink2);margin:0}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);
+  border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.metric{background:var(--surface);padding:9px 10px 10px}
+.metric .k{font-family:var(--mono);font-size:10px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink3)}
+.metric .v{font-family:var(--mono);font-variant-numeric:tabular-nums;
+  font-size:20px;font-weight:500;margin-top:3px;line-height:1.1}
+.pill{font-family:var(--mono);font-size:10.5px;font-weight:500;letter-spacing:.06em;
+  text-transform:uppercase;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.p-good{background:var(--good-soft);color:var(--good)}
+.p-warn{background:var(--warn-soft);color:var(--warn)}
+.p-bad{background:var(--bad-soft);color:var(--bad)}
+
+/* viewer */
+.viewer{background:var(--surface);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.vbar{display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  padding:12px 14px;border-bottom:1px solid var(--line);background:var(--surface2)}
+.seg{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden;background:var(--surface)}
+.seg button{font:500 13px/1 var(--sans);color:var(--ink2);background:none;border:0;
+  padding:8px 13px;cursor:pointer;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#fff}
+.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;
+  vertical-align:baseline}
+.pages{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.pages .lbl{font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink3);margin-right:3px}
+.pages button{font:500 12.5px/1 var(--mono);min-width:29px;padding:7px 5px;cursor:pointer;
+  background:var(--surface);color:var(--ink2);border:1px solid var(--line);border-radius:4px}
+.pages button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.pages button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.plate{background:var(--plate);padding:18px;display:flex;justify-content:center;
+  overflow:auto;border-bottom:1px solid var(--line)}
+.plate img{max-width:100%;max-height:82vh;width:auto;height:auto;cursor:zoom-in;
+  box-shadow:0 1px 4px rgba(0,0,0,.18)}
+.plate.zoom img{max-height:none;width:100%;cursor:zoom-out}
+.vfoot{display:flex;gap:18px;flex-wrap:wrap;padding:11px 14px;font-size:12.5px;color:var(--ink2)}
+.legend{margin-top:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px}
+.legend div{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);
+  border-radius:4px;padding:9px 12px;font-size:13px;color:var(--ink2)}
+.legend b{color:var(--ink);font-weight:600;display:block;font-size:13px}
+
+/* corpus */
+.cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(248px,1fr));gap:14px;margin-bottom:22px}
+.csum{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:15px 16px}
+.csum h3{font-size:16px;font-weight:600;display:flex;justify-content:space-between;
+  align-items:baseline;gap:8px}
+.csum h3 span{font-family:var(--mono);font-size:12px;color:var(--ink3);font-weight:400}
+.csum .what{font-size:12.5px;color:var(--ink2);margin:4px 0 11px}
+.bar{display:flex;height:7px;border-radius:99px;overflow:hidden;background:var(--surface2)}
+.bar i{display:block}
+.blegend{display:flex;gap:11px;flex-wrap:wrap;margin-top:8px;font-family:var(--mono);
+  font-size:11px;color:var(--ink2)}
+.blegend b{font-weight:500;color:var(--ink)}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:660px}
+th{font:500 11px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+  color:var(--ink3);text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);
+  background:var(--surface2);position:sticky;top:0;cursor:pointer;white-space:nowrap}
+th[data-s]:hover{color:var(--ink)}
+th.r,td.r{text-align:right}
+td{padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+td.path{font-family:var(--mono);font-size:12px;max-width:340px}
+td.path small{display:block;color:var(--ink3);font-size:10.5px;letter-spacing:.06em;
+  text-transform:uppercase}
+td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mini{display:inline-block;width:46px;height:5px;border-radius:99px;background:var(--surface2);
+  margin-left:7px;vertical-align:middle;overflow:hidden}
+.mini i{display:block;height:100%;background:var(--accent)}
+.filters{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:13px}
+.filters button{font:500 12.5px/1 var(--sans);padding:7px 12px;border-radius:99px;cursor:pointer;
+  background:var(--surface);color:var(--ink2);border:1px solid var(--line)}
+.filters button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.filters button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* corpus gallery */
+.gbar{border:1px solid var(--line);border-radius:6px;margin-bottom:16px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:14px}
+.shot{background:var(--surface);border:1px solid var(--line);border-radius:6px;overflow:hidden;
+  display:flex;flex-direction:column}
+.shot .img{background:var(--plate);border-bottom:1px solid var(--line);aspect-ratio:1/1.1;
+  display:flex;align-items:flex-start;justify-content:center;overflow:hidden}
+.shot img{width:100%;height:auto;display:block}
+.shot .cap{padding:9px 11px 10px;display:flex;flex-direction:column;gap:5px}
+.shot .nm{font-family:var(--mono);font-size:11px;line-height:1.35;word-break:break-word}
+.shot .nm small{display:block;color:var(--ink3);font-size:9.5px;letter-spacing:.07em;
+  text-transform:uppercase;margin-bottom:2px}
+.shot .row{display:flex;gap:9px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;
+  font-variant-numeric:tabular-nums;color:var(--ink2)}
+.shot .row b{font-weight:500;color:var(--ink)}
+
+/* findings */
+.finds{display:flex;flex-direction:column;border:1px solid var(--line);
+  border-radius:6px;overflow:hidden;background:var(--surface)}
+.find{display:grid;grid-template-columns:auto 1fr;gap:14px;padding:15px 17px;
+  border-bottom:1px solid var(--line)}
+.find:last-child{border-bottom:0}
+.find h3{font-size:16px;font-weight:600;display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.find .where{font-family:var(--mono);font-size:11.5px;color:var(--ink3);margin:3px 0 6px}
+.find p{margin:0;font-size:13.5px;color:var(--ink2);max-width:76ch}
+.find .issue{font-family:var(--mono);font-size:11px;color:var(--ink3);margin-top:6px}
+.sev{width:3px;border-radius:99px}
+
+/* method */
+.method{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.method div{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px}
+.method b{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--accent);display:block;margin-bottom:5px}
+.method p{margin:0;font-size:13px;color:var(--ink2)}
+footer{margin-top:46px;padding-top:18px;border-top:1px solid var(--line);
+  font-size:12.5px;color:var(--ink3);font-family:var(--mono)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<div class="wrap">
+<header class="mast">
+  <div class="eyebrow" id="eyebrow"></div>
+  <h1>PDF fidelity</h1>
+  <p id="standfirst"></p>
+</header>
+
+<section>
+  <div class="shead">
+    <h2>PDF pairs</h2>
+    <span class="hint">Reference and candidate PDFs</span>
+  </div>
+  <div class="samples" id="samples"></div>
+</section>
+
+<section>
+  <div class="shead">
+    <h2>Page by page</h2>
+    <span class="hint">Click a plate to zoom · arrow keys change page</span>
+  </div>
+  <div class="viewer">
+    <div class="vbar">
+      <div class="seg" id="reportSeg" role="group" aria-label="Report"></div>
+      <div class="seg" id="viewSeg" role="group" aria-label="View"></div>
+    </div>
+    <div class="vbar" style="justify-content:flex-start">
+      <div class="pages" id="pageStrip"></div>
+    </div>
+    <div class="plate" id="plate"><img id="plateImg" alt=""></div>
+    <div class="vfoot" id="vfoot"></div>
+  </div>
+  <div class="legend">
+    <div><b>Merged dark</b>The two agree. This is the goal.</div>
+    <div><b>Pure blue</b>Only the candidate has this mark.</div>
+    <div><b>Pure black</b>Only the reference has this mark.</div>
+    <div><b>Blue offset from black</b>Position drift — read the direction and distance.</div>
+  </div>
+</section>
+
+<section id="corpusSection">
+  <div class="shead">
+    <h2>The corpus</h2>
+    <span class="hint" id="corpusHint"></span>
+  </div>
+  <div class="cgrid" id="cgrid"></div>
+  <div class="filters" id="filters"></div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr>
+        <th data-s="p">Report</th>
+        <th data-s="pages" class="r">Pages</th>
+        <th data-s="t" class="r">Text</th>
+        <th data-s="d" class="r">Drift</th>
+        <th data-s="i" class="r">Ink</th>
+      </tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</section>
+
+<section id="gallerySection">
+  <div class="shead">
+    <h2>Every corpus report, page one</h2>
+    <span class="hint" id="galleryHint"></span>
+  </div>
+  <div class="vbar gbar">
+    <div class="seg" id="galleryView" role="group" aria-label="Gallery view"></div>
+    <div class="filters" id="galleryFilters" style="margin:0"></div>
+  </div>
+  <div class="gallery" id="gallery"></div>
+</section>
+
+<section id="findsSection">
+  <div class="shead">
+    <h2>What the overlays show</h2>
+    <span class="hint" id="findsHint"></span>
+  </div>
+  <div class="finds" id="finds"></div>
+</section>
+
+<section>
+  <div class="shead"><h2>How this was measured</h2></div>
+  <div class="method">
+    <div><b>Text</b><p>Share of words that match in line order (lines top to bottom, words left to right), over the first 30 pages. Catches wrong values and missing objects.</p></div>
+    <div><b>Drift</b><p>Median distance in points for words of at least two characters that appear once per page in each PDF. Catches placement error.</p></div>
+    <div><b>Ink</b><p>F1 score of each side's ink the other covers within 1pt, rasterised at 72dpi over the first 10 pages. Uses the shared page area.</p></div>
+    <div><b>Scope</b><p>Check page counts before interpreting the scores. Metrics cover shared pages only. Blank pages can score 100% without any measurable drift.</p></div>
+  </div>
+</section>
+
+<footer id="foot"></footer>
+</div>
+
+<script id="payload" type="application/json">__PAYLOAD__</script>
+<script>
+(function(){
+  var D = JSON.parse(document.getElementById('payload').textContent);
+  var S = D.samples, P = D.plates, M = D.meta || {};
+
+  function sev(text, drift, cp, rp, ink){
+    if (cp !== rp || text < 60 || ink < 60) return 'bad';
+    if (text < 100 || ink < 100 || (drift !== null && drift > 1)) return 'warn';
+    return 'good';
+  }
+  function sevWord(s){ return s === 'good' ? 'aligned sample' : s === 'warn' ? 'review' : 'major'; }
+  function esc(s){
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  /* ---- masthead ---- */
+  var built = M.built ? new Date(M.built + 'T00:00:00') : new Date();
+  document.getElementById('eyebrow').textContent = 'Render fidelity · measured '
+    + built.toLocaleDateString('en-GB', {day:'numeric', month:'long', year:'numeric'});
+  var aligned = D.rows.filter(function(r){ return r.d !== null && r.d <= 1; }).length;
+  var measured = D.rows.filter(function(r){ return r.t !== null; }).length;
+  document.getElementById('standfirst').innerHTML =
+    '<b>Text agreement for ' + S.length + (S.length === 1 ? ' pair is ' : ' pairs is ')
+    + S.map(function(s){ return s.text.toFixed(1) + '%'; }).join(', ') + '</b>, with '
+    + (S.every(function(s){ return s.cpages === s.rpages; })
+        ? 'matching page counts' : 'a page count mismatch')
+    + '.'
+    + (D.rows.length ? ' The stored corpus goldens cover ' + D.rows.length + ' reports; '
+      + measured + ' measure and ' + aligned + ' are within a point of the reference.' : '');
+  document.getElementById('corpusSection').hidden = !D.rows.length;
+  document.getElementById('corpusHint').textContent =
+    D.rows.length + ' reports across ' + Object.keys(D.summary).length + ' collections';
+
+  /* ---- sample cards ---- */
+  document.getElementById('samples').innerHTML = S.map(function(s){
+    var k = sev(s.text, s.drift, s.cpages, s.rpages, s.ink);
+    return '<article class="card">'
+      + '<div class="top"><div><h3>' + esc(s.short) + '</h3>'
+      + (s.short === s.name ? '' : '<div class="file">' + esc(s.name) + '</div>') + '</div>'
+      + '<span class="pill p-' + k + '">' + sevWord(k) + '</span></div>'
+      + '<p class="note">' + esc([s.orient,s.note].filter(Boolean).join(' · ')) + '</p>'
+      + '<div class="metrics">'
+      + '<div class="metric"><div class="k">Text</div><div class="v">' + s.text.toFixed(1) + '%</div></div>'
+      + '<div class="metric"><div class="k">Drift</div><div class="v">'
+      + (s.drift === null ? '—' : s.drift.toFixed(2) + '<span style="font-size:12px">pt</span>')
+      + '</div></div>'
+      + '<div class="metric"><div class="k">Ink</div><div class="v">' + s.ink.toFixed(1) + '%</div></div>'
+      + '</div>'
+      + '<p class="note">Pages ' + s.cpages + '/' + s.rpages
+      + ' · reference <code>' + esc(s.ref) + '</code></p>'
+      + '</article>';
+  }).join('');
+
+  /* ---- viewer ---- */
+  var cur = {r: S[0].id, p: 1, v: 'overlay'};
+  var VIEWS = [
+    {k:'reference',  t:'Reference',  sw:'#13161D'},
+    {k:'candidate', t:'Candidate', sw:'#2F35C4'},
+    {k:'overlay',  t:'Overlay',  sw:'linear-gradient(90deg,#13161D 50%,#2F35C4 50%)'}
+  ];
+  var reportSeg = document.getElementById('reportSeg');
+  var viewSeg   = document.getElementById('viewSeg');
+  var strip     = document.getElementById('pageStrip');
+  var plate     = document.getElementById('plate');
+  var img       = document.getElementById('plateImg');
+  var vfoot     = document.getElementById('vfoot');
+
+  reportSeg.innerHTML = S.map(function(s){
+    return '<button type="button" data-r="' + esc(s.id) + '">' + esc(s.short) + '</button>';
+  }).join('');
+  viewSeg.innerHTML = VIEWS.map(function(v){
+    return '<button type="button" data-v="' + v.k + '">'
+      + '<span class="swatch" style="background:' + v.sw + '"></span>' + v.t + '</button>';
+  }).join('');
+
+  function meta(){ return S.filter(function(s){ return s.id === cur.r; })[0]; }
+
+  function draw(){
+    var m = meta();
+    if (cur.p > m.pages) cur.p = 1;
+    strip.innerHTML = '<span class="lbl">Page</span>' + Array.from({length:m.pages}, function(_,i){
+      return '<button type="button" data-p="' + (i+1) + '" aria-pressed="'
+        + (cur.p === i+1) + '">' + (i+1) + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(reportSeg.children, function(b){
+      b.setAttribute('aria-pressed', b.dataset.r === cur.r);
+    });
+    Array.prototype.forEach.call(viewSeg.children, function(b){
+      b.setAttribute('aria-pressed', b.dataset.v === cur.v);
+    });
+    img.src = P[cur.r + '-' + cur.p + '-' + cur.v];
+    var vName = VIEWS.filter(function(v){ return v.k === cur.v; })[0].t;
+    img.alt = vName + ' render, ' + m.short + ' page ' + cur.p;
+    vfoot.innerHTML = '<span><b style="color:var(--ink);font-weight:600">' + esc(m.short)
+      + '</b>&nbsp;· page ' + cur.p + ' of ' + m.pages + '</span>'
+      + '<span>' + vName + ' view</span>'
+      + '<span>' + esc(m.orient) + '</span>';
+  }
+
+  reportSeg.addEventListener('click', function(e){
+    var b = e.target.closest('button'); if (!b) return;
+    cur.r = b.dataset.r; cur.p = 1; draw();
+  });
+  viewSeg.addEventListener('click', function(e){
+    var b = e.target.closest('button'); if (!b) return;
+    cur.v = b.dataset.v; draw();
+  });
+  strip.addEventListener('click', function(e){
+    var b = e.target.closest('button'); if (!b) return;
+    cur.p = +b.dataset.p; draw();
+  });
+  plate.addEventListener('click', function(){ plate.classList.toggle('zoom'); });
+  document.addEventListener('keydown', function(e){
+    if (e.target.tagName === 'INPUT') return;
+    var m = meta();
+    if (e.key === 'ArrowRight' && cur.p < m.pages){ cur.p++; draw(); }
+    if (e.key === 'ArrowLeft'  && cur.p > 1){ cur.p--; draw(); }
+  });
+  draw();
+
+  /* ---- corpus summaries ---- */
+  var C = Object.keys(D.summary);
+  document.getElementById('cgrid').innerHTML = C.map(function(c){
+    var s = D.summary[c], tot = s.aligned + s.minor + s.major || 1;
+    return '<div class="csum"><h3>' + esc(c) + '<span>' + s.reports + ' reports</span></h3>'
+      + '<p class="what">' + esc(s.what)
+      + (s.fresh ? '' : ' · stored baseline') + '</p>'
+      + '<div class="bar">'
+      + '<i style="width:' + (100*s.aligned/tot) + '%;background:var(--good)"></i>'
+      + '<i style="width:' + (100*s.minor/tot)   + '%;background:var(--warn)"></i>'
+      + '<i style="width:' + (100*s.major/tot)   + '%;background:var(--bad)"></i>'
+      + '</div>'
+      + '<div class="blegend"><span><b>' + s.aligned + '</b> aligned</span>'
+      + '<span><b>' + s.minor + '</b> minor</span>'
+      + '<span><b>' + s.major + '</b> major</span>'
+      + '<span><b>' + s['pages-differ'] + '</b> pages differ</span></div></div>';
+  }).join('');
+
+  /* ---- corpus table ---- */
+  var filter = 'all', sortKey = 't', sortDir = 1;
+  document.getElementById('filters').innerHTML =
+    ['all'].concat(C).map(function(c){
+      return '<button type="button" data-f="' + esc(c) + '">' + esc(c)
+        + (c === 'all' ? ' (' + D.rows.length + ')' : '') + '</button>';
+    }).join('');
+
+  function rowsNow(){
+    var r = D.rows.filter(function(x){ return filter === 'all' || x.c === filter; });
+    return r.sort(function(a,b){
+      var av, bv;
+      if (sortKey === 'p'){ return sortDir * (a.c + a.p).localeCompare(b.c + b.p); }
+      if (sortKey === 'pages'){ av = a.cp; bv = b.cp; }
+      else { av = a[sortKey]; bv = b[sortKey]; }
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return sortDir * (av - bv);
+    });
+  }
+  function renderTable(){
+    document.getElementById('tbody').innerHTML = rowsNow().map(function(r){
+      if (r.t === null){
+        return '<tr><td class="path">' + esc(r.p) + '<small>' + esc(r.c) + '</small></td>'
+          + '<td colspan="4" class="n" style="color:var(--ink3)">' + esc(r.err) + '</td></tr>';
+      }
+      var pages = r.cp === r.rp ? r.cp + '/' + r.rp
+        : '<span style="color:var(--bad)">' + r.cp + '/' + r.rp + '</span>';
+      return '<tr><td class="path">' + esc(r.p) + '<small>' + esc(r.c) + '</small></td>'
+        + '<td class="n r">' + pages + '</td>'
+        + '<td class="n r">' + r.t + '%<span class="mini"><i style="width:' + r.t + '%"></i></span></td>'
+        + '<td class="n r" style="color:var(--' + (r.d > 3 ? 'bad' : r.d > 1 ? 'warn' : 'good') + ')">'
+        + (r.d === null ? '—' : r.d.toFixed(1)) + '</td>'
+        + '<td class="n r">' + r.i + '%<span class="mini"><i style="width:' + r.i + '%"></i></span></td>'
+        + '</tr>';
+    }).join('');
+    Array.prototype.forEach.call(document.getElementById('filters').children, function(b){
+      b.setAttribute('aria-pressed', b.dataset.f === filter);
+    });
+  }
+  document.getElementById('filters').addEventListener('click', function(e){
+    var b = e.target.closest('button'); if (!b) return;
+    filter = b.dataset.f; renderTable();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('th[data-s]'), function(th){
+    th.addEventListener('click', function(){
+      var k = th.dataset.s;
+      if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = 1; }
+      renderTable();
+    });
+  });
+  renderTable();
+
+  /* ---- corpus gallery ---- */
+  var G = D.gallery || [], SH = D.shots || {};
+  if (!G.length){
+    document.getElementById('gallerySection').hidden = true;
+  } else {
+    var gView = 'overlay', gFilter = 'all';
+    document.getElementById('galleryHint').textContent =
+      G.length + ' reports · page 1 only · smaller and lossier than the sample plates above';
+    document.getElementById('galleryView').innerHTML = VIEWS.map(function(v){
+      return '<button type="button" data-gv="' + v.k + '">'
+        + '<span class="swatch" style="background:' + v.sw + '"></span>' + v.t + '</button>';
+    }).join('');
+    document.getElementById('galleryFilters').innerHTML =
+      ['all'].concat(C).map(function(c){
+        var n = c === 'all' ? G.length : G.filter(function(g){ return g.c === c; }).length;
+        return '<button type="button" data-gf="' + esc(c) + '">' + esc(c) + ' (' + n + ')</button>';
+      }).join('');
+
+    function renderGallery(){
+      document.getElementById('gallery').innerHTML = G
+        .filter(function(g){ return gFilter === 'all' || g.c === gFilter; })
+        .map(function(g){
+          var src = SH[g.s + '-' + gView] || SH[g.s + '-overlay'];
+          var stats = g.t === null || g.t === undefined
+            ? '<span style="color:var(--ink3)">not measured</span>'
+            : '<span>text <b>' + g.t + '%</b></span><span>drift <b>'
+              + (g.d === null ? '—' : g.d.toFixed(1)) + '</b></span><span>ink <b>' + g.i + '%</b></span>'
+              + (g.cp !== g.rp ? '<span style="color:var(--bad)">pages ' + g.cp + '/' + g.rp + '</span>' : '');
+          return '<figure class="shot" style="margin:0">'
+            + '<div class="img"><img loading="lazy" src="' + src + '" alt="'
+            + esc(g.p) + ', page 1, ' + gView + ' view"></div>'
+            + '<figcaption class="cap"><div class="nm"><small>' + esc(g.c) + '</small>'
+            + esc(g.p) + '</div><div class="row">' + stats + '</div></figcaption></figure>';
+        }).join('');
+      Array.prototype.forEach.call(document.getElementById('galleryView').children, function(b){
+        b.setAttribute('aria-pressed', b.dataset.gv === gView);
+      });
+      Array.prototype.forEach.call(document.getElementById('galleryFilters').children, function(b){
+        b.setAttribute('aria-pressed', b.dataset.gf === gFilter);
+      });
+    }
+    document.getElementById('galleryView').addEventListener('click', function(e){
+      var b = e.target.closest('button'); if (!b) return;
+      gView = b.dataset.gv; renderGallery();
+    });
+    document.getElementById('galleryFilters').addEventListener('click', function(e){
+      var b = e.target.closest('button'); if (!b) return;
+      gFilter = b.dataset.gf; renderGallery();
+    });
+    renderGallery();
+  }
+
+  /* ---- findings ---- */
+  var SEVC = {high:'var(--bad)', med:'var(--warn)', low:'var(--ink3)', good:'var(--good)'};
+  var SEVP = {high:'p-bad', med:'p-warn', low:'p-warn', good:'p-good'};
+  var SEVT = {high:'defect', med:'defect', low:'known', good:'correct'};
+  if (!D.findings.length){
+    document.getElementById('findsSection').hidden = true;
+  } else {
+    var untracked = D.findings.filter(function(f){ return /untracked/.test(f.issue); }).length;
+    document.getElementById('findsHint').textContent =
+      'Ranked by impact · ' + untracked + ' of ' + D.findings.length + ' untracked';
+    document.getElementById('finds').innerHTML = D.findings.map(function(f){
+      return '<article class="find">'
+        + '<div class="sev" style="background:' + (SEVC[f.sev] || 'var(--ink3)') + '"></div>'
+        + '<div><h3>' + esc(f.t) + ' <span class="pill ' + (SEVP[f.sev] || 'p-warn') + '">'
+        + esc(SEVT[f.sev] || f.sev) + '</span></h3>'
+        + '<div class="where">' + esc(f.w) + '</div>'
+        + '<p>' + esc(f.d).replace(/&lt;(\/?)(code|em)&gt;/g, '<$1$2>') + '</p>'
+        + '<div class="issue">' + esc(f.issue) + '</div></div>'
+        + '</article>';
+    }).join('');
+  }
+
+  document.getElementById('foot').textContent =
+    'Reference in black · candidate in blue at 50% opacity'
+    + (M.branch ? ' · branch ' + M.branch : '') + (M.head ? ' @ ' + M.head : '');
+})();
+</script>

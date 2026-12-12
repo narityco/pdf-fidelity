@@ -1,0 +1,9 @@
+bin/
+obj/
+artifacts/
+*.pdf
+*.nupkg
+*.snupkg
+.DS_Store
+.vs/
+.idea/

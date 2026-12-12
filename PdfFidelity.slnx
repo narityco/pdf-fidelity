@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Narity.PdfFidelity/Narity.PdfFidelity.csproj" />
+  <Project Path="src/PdfFidelity.Cli/PdfFidelity.Cli.csproj" />
+  <Project Path="tests/PdfFidelity.Tests.csproj" />
+</Solution>
