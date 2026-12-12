@@ -50,9 +50,11 @@ public static class PageComparison
         string? Overlay
     );
 
-    public static IReadOnlyList<PagePdf> Split(byte[] pdf)
+    public static IReadOnlyList<PagePdf> Split(byte[] pdf) => Split(pdf, default);
+
+    public static IReadOnlyList<PagePdf> Split(byte[] pdf, CancellationToken cancellationToken)
     {
-        pdf = PdfInput.MediaBox(pdf, null);
+        pdf = PdfInput.MediaBox(pdf, null, cancellationToken);
         using var stream = new MemoryStream(pdf);
         using PdfDocument source = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
         var pages = new List<PagePdf>();
@@ -60,6 +62,7 @@ public static class PageComparison
         bool keepCatalog = catalog.ContainsKey("/OCProperties") || catalog.ContainsKey("/AcroForm");
         for (int index = 0; index < source.PageCount; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             PdfPage page = source.Pages[index];
             using var original = keepCatalog ? new MemoryStream(pdf) : null;
             using var single = original is null ? new PdfDocument() : PdfReader.Open(original, PdfDocumentOpenMode.Modify);
@@ -67,6 +70,7 @@ public static class PageComparison
             {
                 for (int i = single.PageCount - 1; i >= 0; i--)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (i != index)
                     {
                         single.Pages.RemoveAt(i);
@@ -191,7 +195,9 @@ public static class PageComparison
             try
             {
                 first = index < referenceCount ? reference(index) : null;
+                cancellationToken.ThrowIfCancellationRequested();
                 second = index < candidateCount ? candidate(index) : null;
+                cancellationToken.ThrowIfCancellationRequested();
                 string pagePrefix = prefix + "/page" + (index + 1).ToString(CultureInfo.InvariantCulture);
                 PageImages images = Images(artifacts, pagePrefix, first, second);
                 if (first is null || second is null)
@@ -217,7 +223,7 @@ public static class PageComparison
 
                 List<PdfComparison.Word> firstWords = first.Words;
                 List<PdfComparison.Word> secondWords = second.Words;
-                int matched = PdfComparison.CommonSubsequenceLength(firstWords, secondWords);
+                int matched = PdfComparison.CommonSubsequenceLength(firstWords, secondWords, cancellationToken);
                 int total = Math.Max(firstWords.Count, secondWords.Count);
                 var distances = PdfComparison.UniqueWordDistances(firstWords, secondWords).ToList();
                 var ink = PdfComparison.MeasureInk(first.Raster, second.Raster);
@@ -260,7 +266,7 @@ public static class PageComparison
                     ) { TextMeasurable = total > 0 }
                 );
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 pages.Add(
                     new(
@@ -282,6 +288,7 @@ public static class PageComparison
                 );
             }
         }
+        cancellationToken.ThrowIfCancellationRequested();
         bool identical = pages.Count > 0 && pages.All(page => page.Status == "passed");
 
         return new(

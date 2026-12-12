@@ -49,7 +49,7 @@ public static class FidelityCli
             switch (args)
             {
                 case ["score", var reference, var candidate]:
-                    Comparison result = new PdfPair("pair", reference, candidate).Compare();
+                    Comparison result = new PdfPair("pair", reference, candidate).Compare(token);
                     Console.WriteLine(JsonSerializer.Serialize(result, JsonSerializerOptions.Web));
                     break;
                 case ["pages", var reference, var candidate, var output, .. var flags] when flags is [] or ["--relaxed"]:

@@ -23,7 +23,7 @@ public static class FidelityReport
         foreach (PdfPair pair in pairs)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string metric = FidelityCommands.MetricRow(pair, pair.Compare());
+            string metric = FidelityCommands.MetricRow(pair, pair.Compare(cancellationToken));
             await ImageCommands
                 .OverlayAsync(
                     pair.Reference,
@@ -38,7 +38,7 @@ public static class FidelityReport
         }
 
         PdfTextCommands.WriteBatch(pairs, Path.Combine(output, "diagnostics"), cancellationToken);
-        ImageCommands.CreateImages(output, pairs.Select(pair => pair.Id));
+        ImageCommands.CreateImages(output, pairs.Select(pair => pair.Id), cancellationToken);
         await File.WriteAllTextAsync(
                 Path.Combine(output, "pairs.json"),
                 JsonSerializer.Serialize(

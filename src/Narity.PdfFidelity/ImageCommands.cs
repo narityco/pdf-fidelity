@@ -23,8 +23,11 @@ public static class ImageCommands
         Save(resized, destination, SKEncodedImageFormat.Jpeg, quality);
     }
 
-    public static void CreateImages(string work, IEnumerable<string>? ids)
+    public static void CreateImages(string work, IEnumerable<string>? ids) => CreateImages(work, ids, default);
+
+    public static void CreateImages(string work, IEnumerable<string>? ids, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         long total = 0;
         string target = Path.Combine(work, ids is null ? "corpusweb" : "web");
         Directory.CreateDirectory(target);
@@ -41,6 +44,7 @@ public static class ImageCommands
 
                 foreach (var view in Views)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string source = Path.Combine(work, "corpus", fields[2] + ".d", "page1-" + view.Name + ".png");
                     if (!File.Exists(source))
                     {
@@ -66,6 +70,7 @@ public static class ImageCommands
                             .Order(StringComparer.Ordinal)
                     )
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         string page = Path.GetFileName(source).Split('-')[0];
                         string output = Path.Combine(target, id + "-" + page + view.Suffix + ".jpg");
                         ResizeJpeg(source, output, 1000, 70);

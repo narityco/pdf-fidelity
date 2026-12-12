@@ -11,8 +11,11 @@ public static class PdfComparison
 
     /// <summary>Compares the shared pages of two PDFs. Text matches words in line order, across each baseline.
     /// Drift measures words occurring once per page in both PDFs. Ink measures coverage within 1 pt at 72 dpi.</summary>
-    public static Comparison Compare(byte[] reference, byte[] candidate)
+    public static Comparison Compare(byte[] reference, byte[] candidate) => Compare(reference, candidate, default);
+
+    public static Comparison Compare(byte[] reference, byte[] candidate, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         int referencePages = PageCount(reference);
         int candidatePages = PageCount(candidate);
         int shared = Math.Min(referencePages, candidatePages);
@@ -22,30 +25,38 @@ public static class PdfComparison
         }
 
         int sampled = Math.Min(shared, TextPages);
-        reference = PdfInput.MediaBox(reference, sampled);
-        candidate = PdfInput.MediaBox(candidate, sampled);
-        List<List<Word>> referenceWords = ReadLines(reference, sampled);
-        List<List<Word>> candidateWords = ReadLines(candidate, sampled);
+        reference = PdfInput.MediaBox(reference, sampled, cancellationToken);
+        candidate = PdfInput.MediaBox(candidate, sampled, cancellationToken);
+        List<List<Word>> referenceWords = ReadLines(reference, sampled, cancellationToken);
+        List<List<Word>> candidateWords = ReadLines(candidate, sampled, cancellationToken);
         long matched = 0;
         long total = 0;
         var distances = new List<double>();
         for (int page = 0; page < Math.Min(referenceWords.Count, candidateWords.Count); page++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             List<Word> a = referenceWords[page];
             List<Word> b = candidateWords[page];
             total += Math.Max(a.Count, b.Count);
-            matched += CommonSubsequenceLength(a, b);
+            matched += CommonSubsequenceLength(a, b, cancellationToken);
             distances.AddRange(UniqueWordDistances(a, b));
         }
 
-        List<Gray> referenceInk = Rasterize(reference, Math.Min(shared, InkPages));
-        List<Gray> candidateInk = Rasterize(candidate, Math.Min(shared, InkPages));
+        InkCounts ink = default;
+        for (int page = 0; page < Math.Min(shared, InkPages); page++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var first = PdfInspection.RenderPage(reference, page);
+            cancellationToken.ThrowIfCancellationRequested();
+            ink += MeasureInk(first, PdfInspection.RenderPage(candidate, page));
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         return new Comparison(
             referencePages,
             candidatePages,
             total == 0 ? 100 : 100.0 * matched / total,
             Median(distances),
-            100 * InkF1(referenceInk, candidateInk)
+            100 * ink.F1
         );
     }
 
@@ -56,20 +67,24 @@ public static class PdfComparison
     public static List<List<Word>> LineWords(byte[] pdf, int pages) =>
         ReadLines(PdfInput.MediaBox(pdf, pages), pages);
 
-    private static List<List<Word>> ReadLines(byte[] pdf, int pages) =>
+    private static List<List<Word>> ReadLines(byte[] pdf, int pages, CancellationToken cancellationToken = default) =>
         [
             .. PdfInspection
-                .ReadLines(pdf, pages)
+                .ReadLines(pdf, pages, cancellationToken)
                 .Select(page => page.Select(word => new Word(word.Text, word.XMin, word.YMin)).ToList()),
         ];
 
     /// <summary>The length of the longest common subsequence of the two pages' word texts.</summary>
-    public static int CommonSubsequenceLength(IReadOnlyList<Word> a, IReadOnlyList<Word> b)
+    public static int CommonSubsequenceLength(IReadOnlyList<Word> a, IReadOnlyList<Word> b) =>
+        CommonSubsequenceLength(a, b, default);
+
+    internal static int CommonSubsequenceLength(IReadOnlyList<Word> a, IReadOnlyList<Word> b, CancellationToken cancellationToken)
     {
         var previous = new int[b.Count + 1];
         var current = new int[b.Count + 1];
         for (int i = 1; i <= a.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             for (int j = 1; j <= b.Count; j++)
             {
                 current[j] = string.Equals(a[i - 1].Text, b[j - 1].Text, StringComparison.Ordinal)
@@ -108,8 +123,6 @@ public static class PdfComparison
 
     /// <summary>A grayscale page, one byte per pixel, row by row.</summary>
     public sealed record Gray(int Width, int Height, byte[] Pixels);
-
-    private static List<Gray> Rasterize(byte[] pdf, int pages) => PdfInspection.Render(pdf, pages);
 
     /// <summary>The F1 score of ink agreement over all page pairs. A pixel darker than 160 is ink.
     /// One side's ink counts as covered when the other side has ink within one pixel, so a 1 pt

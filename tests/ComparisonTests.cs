@@ -29,6 +29,20 @@ public sealed class ComparisonTests : IDisposable
     }
 
     [Fact]
+    public async Task CancellationPrecedesInputAndOutput()
+    {
+        var token = new CancellationToken(true);
+        var pair = new PdfPair("pair", "absent1.pdf", "absent2.pdf");
+        Assert.Throws<OperationCanceledException>(() => pair.Compare(token));
+        Assert.Throws<OperationCanceledException>(() => PdfComparison.Compare([], [], token));
+        Assert.Throws<OperationCanceledException>(() => PageComparison.Split([], token));
+        Assert.Throws<OperationCanceledException>(() => PageComparison.CompareDocuments([], [], root, "check", true, token));
+        Assert.Throws<OperationCanceledException>(() => ImageCommands.CreateImages(root, ["pair"], token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => FidelityReport.CreateAsync([pair], root, token));
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+    }
+
+    [Fact]
     public void ScoresSharedPagesAndKeepsBothPageCounts()
     {
         Assert.Equal(new Comparison(1, 2, 100, 0, 100), PdfComparison.Compare(Draw(), Draw(2)));

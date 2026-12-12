@@ -42,13 +42,14 @@ public static class PdfInspection
     public static List<List<Word>> LineWords(byte[] pdf, int lastPage) =>
         ReadLines(PdfInput.MediaBox(pdf, lastPage), lastPage);
 
-    internal static List<List<Word>> ReadLines(byte[] pdf, int lastPage)
+    internal static List<List<Word>> ReadLines(byte[] pdf, int lastPage, CancellationToken cancellationToken = default)
     {
         using PdfDocument document = PdfDocument.Open(pdf);
         int last = Math.Min(lastPage, document.NumberOfPages);
         var pages = new List<List<Word>>();
         for (int number = 1; number <= last; number++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             pages.Add(PageWords(document.GetPage(number)));
         }
         return pages;

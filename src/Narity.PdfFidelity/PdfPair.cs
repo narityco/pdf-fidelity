@@ -63,5 +63,13 @@ public sealed record PdfPair(
         }
     }
 
-    public Comparison Compare() => PdfComparison.Compare(File.ReadAllBytes(Reference), File.ReadAllBytes(Candidate));
+    public Comparison Compare() => Compare(default);
+
+    public Comparison Compare(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] reference = File.ReadAllBytes(Reference);
+        cancellationToken.ThrowIfCancellationRequested();
+        return PdfComparison.Compare(reference, File.ReadAllBytes(Candidate), cancellationToken);
+    }
 }

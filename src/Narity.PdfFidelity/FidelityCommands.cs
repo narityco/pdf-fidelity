@@ -66,6 +66,7 @@ public static class FidelityCommands
         CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
         PdfPair.Validate(reports);
         var metrics = ReadMetrics(work);
         var (rows, summary) = corpus ?? (new JsonArray(), new JsonObject());
@@ -106,6 +107,7 @@ public static class FidelityCommands
             samples.Add(sample);
             for (int page = 1; page <= pages; page++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 foreach (var view in views)
                 {
                     plates[FormattableString.Invariant($"{id}-{page}-{view.Key}")] = DataUri(
@@ -142,6 +144,7 @@ public static class FidelityCommands
                 }
 
                 gallery.Add(entry);
+                cancellationToken.ThrowIfCancellationRequested();
                 foreach (var view in views)
                 {
                     string path = Path.Combine(work, "corpusweb", fields[2] + view.Suffix + ".jpg");
@@ -165,6 +168,7 @@ public static class FidelityCommands
             Console.WriteLine("  note: no findings.json — the page ships without the findings section");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var payload = new JsonObject
         {
             ["plates"] = plates,
