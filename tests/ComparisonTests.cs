@@ -45,6 +45,49 @@ public sealed class ComparisonTests : IDisposable
     }
 
     [Fact]
+    public void TrimmedWordComparisonMatchesFullSubsequenceTable()
+    {
+        var random = new Random(171);
+        PdfComparison.Word[] Words() =>
+            Enumerable
+                .Range(0, random.Next(20))
+                .Select(i => new PdfComparison.Word("abc"[random.Next(3)].ToString(), i, 0))
+                .ToArray();
+
+        for (int trial = 0; trial < 5000; trial++)
+        {
+            var a = Words();
+            var b = Words();
+            var table = new int[a.Length + 1, b.Length + 1];
+            for (int i = 1; i <= a.Length; i++)
+            {
+                for (int j = 1; j <= b.Length; j++)
+                {
+                    table[i, j] =
+                        a[i - 1].Text == b[j - 1].Text
+                            ? table[i - 1, j - 1] + 1
+                            : Math.Max(table[i, j - 1], table[i - 1, j]);
+                }
+            }
+            Assert.Equal(table[a.Length, b.Length], PdfComparison.CommonSubsequenceLength(a, b));
+        }
+    }
+
+    [Fact]
+    public void InkUsesTheSharedAreaAndOnePixelTolerance()
+    {
+        var reference = new PdfComparison.Gray(3, 2, [0, 255, 159, 255, 255, 255]);
+        var exact = new PdfComparison.Gray(3, 2, [0, 255, 159, 255, 255, 255]);
+        var diagonal = new PdfComparison.Gray(3, 2, [255, 255, 255, 255, 0, 255]);
+        var partial = new PdfComparison.Gray(3, 2, [0, 255, 160, 255, 255, 255]);
+        var outside = new PdfComparison.Gray(4, 2, [255, 255, 255, 0, 255, 255, 255, 255]);
+        Assert.Equal(1, PdfComparison.InkF1([reference], [exact]));
+        Assert.Equal(1, PdfComparison.InkF1([reference], [diagonal]));
+        Assert.Equal(2.0 / 3, PdfComparison.InkF1([reference], [partial]));
+        Assert.Equal(0, PdfComparison.InkF1([reference], [outside]));
+    }
+
+    [Fact]
     public void ScoresSharedPagesAndKeepsBothPageCounts()
     {
         Assert.Equal(new Comparison(1, 2, 100, 0, 100), PdfComparison.Compare(Draw(), Draw(2)));
@@ -98,6 +141,41 @@ public sealed class ComparisonTests : IDisposable
         Assert.True(comparison.Text < 100);
         Assert.Equal(100, comparison.Ink);
         Assert.Equal(100, PdfComparison.Compare(Draw(31), Draw(31, "changed", change: 31)).Text);
+    }
+
+    [Fact]
+    public async Task DirectReportPreviewsMatchDecodedPngPreviews()
+    {
+        string a = Path.Combine(root, "first.pdf");
+        string b = Path.Combine(root, "second.pdf");
+        await File.WriteAllBytesAsync(a, Draw(2));
+        await File.WriteAllBytesAsync(b, Draw(2, x: 25));
+        string output = Path.Combine(root, "report");
+        await FidelityReport.CreateAsync([new PdfPair("pair", a, b)], output);
+        var images = Directory.GetFiles(Path.Combine(output, "web"), "*.jpg");
+        Assert.Equal(6, images.Length);
+        var previews = images.ToDictionary(path => path, File.ReadAllBytes);
+        ImageCommands.CreateImages(output, ["pair"]);
+        foreach (var (path, preview) in previews)
+        {
+            Assert.Equal(preview, await File.ReadAllBytesAsync(path));
+        }
+    }
+
+    [Fact]
+    public async Task FailedRebuildPreservesExistingReport()
+    {
+        string input = Path.Combine(root, "first.pdf");
+        await File.WriteAllBytesAsync(input, Draw());
+        string output = Path.Combine(root, "report");
+        await FidelityReport.CreateAsync([new PdfPair("pair", input, input)], output);
+        string html = Path.Combine(output, "fidelity.html");
+        byte[] before = await File.ReadAllBytesAsync(html);
+        var files = Directory.GetFiles(output).Order().ToArray();
+        File.Move(Path.Combine(output, "web", "pair-page1-ref.jpg"), Path.Combine(root, "missing.jpg"));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => FidelityReport.RebuildAsync(output));
+        Assert.Equal(before, await File.ReadAllBytesAsync(html));
+        Assert.Equal(files, Directory.GetFiles(output).Order());
     }
 
     [Fact]

@@ -133,7 +133,7 @@ public static class PageComparison
             PdfInput.RejectScale(index);
         }
         var page = document.GetPage(index + 1);
-        var words = PdfInspection.PageWords(page).ConvertAll(w => new PdfComparison.Word(w.Text, w.XMin, w.YMin));
+        var words = PdfComparison.Origins(PdfInspection.PageWords(page));
         return new PageData(page.Width, page.Height, PdfInspection.RenderPage(pdf, index), words);
     }
 

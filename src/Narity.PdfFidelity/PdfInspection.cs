@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
 using PDFtoImage;
+using SkiaSharp;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
@@ -40,19 +41,21 @@ public static class PdfInspection
     /// <summary>Returns each page's words in line order: lines from top to bottom by baseline, words from left to
     /// right. The order depends only on positions, not on how a segmenter groups words into blocks.</summary>
     public static List<List<Word>> LineWords(byte[] pdf, int lastPage) =>
-        ReadLines(PdfInput.MediaBox(pdf, lastPage), lastPage);
+        ReadLines(PdfInput.MediaBox(pdf, lastPage), lastPage).ToList();
 
-    internal static List<List<Word>> ReadLines(byte[] pdf, int lastPage, CancellationToken cancellationToken = default)
+    internal static IEnumerable<List<Word>> ReadLines(
+        byte[] pdf,
+        int lastPage,
+        CancellationToken cancellationToken = default
+    )
     {
         using PdfDocument document = PdfDocument.Open(pdf);
         int last = Math.Min(lastPage, document.NumberOfPages);
-        var pages = new List<List<Word>>();
         for (int number = 1; number <= last; number++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            pages.Add(PageWords(document.GetPage(number)));
+            yield return PageWords(document.GetPage(number));
         }
-        return pages;
     }
 
     internal static List<Word> PageWords(Page page) =>
@@ -144,13 +147,51 @@ public static class PdfInspection
                     options: new RenderOptions(Dpi: 72, WithAnnotations: true, WithFormFill: true)
                 )
                 : throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
-        byte[] pixels =
-        [
-            .. bitmap.Pixels.Select(color =>
-                (byte)Math.Round(0.299 * color.Red + 0.587 * color.Green + 0.114 * color.Blue)
-            ),
-        ];
-        return new PdfComparison.Gray(bitmap.Width, bitmap.Height, pixels);
+        return Grayscale(bitmap);
+    }
+
+    internal static PdfComparison.Gray Grayscale(SKBitmap bitmap)
+    {
+        static byte Gray(byte r, byte g, byte b) => (byte)Math.Round(0.299 * r + 0.587 * g + 0.114 * b);
+
+        int width = bitmap.Width,
+            height = bitmap.Height;
+        var pixels = new byte[checked(width * height)];
+        if (bitmap.ColorType is SKColorType.Bgra8888 or SKColorType.Rgba8888)
+        {
+            int red = bitmap.ColorType == SKColorType.Bgra8888 ? 2 : 0;
+            int blue = 2 - red;
+            int stride = bitmap.RowBytes;
+            bool premultiplied = bitmap.AlphaType == SKAlphaType.Premul;
+            var bytes = bitmap.GetPixelSpan();
+            for (int y = 0; y < height; y++)
+            {
+                int offset = y * stride;
+                for (int x = 0; x < width; x++, offset += 4)
+                {
+                    if (premultiplied && bytes[offset + 3] != 255)
+                    {
+                        // Let Skia undo premultiplication with its own rounding rules.
+                        var color = bitmap.GetPixel(x, y);
+                        pixels[y * width + x] = Gray(color.Red, color.Green, color.Blue);
+                    }
+                    else
+                    {
+                        pixels[y * width + x] = Gray(bytes[offset + red], bytes[offset + 1], bytes[offset + blue]);
+                    }
+                }
+            }
+        }
+        else
+        {
+            var colors = bitmap.Pixels;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                var color = colors[i];
+                pixels[i] = Gray(color.Red, color.Green, color.Blue);
+            }
+        }
+        return new PdfComparison.Gray(width, height, pixels);
     }
 
     private static readonly UnsupervisedReadingOrderDetector ReadingOrder = new(

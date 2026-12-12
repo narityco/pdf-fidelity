@@ -27,16 +27,14 @@ public static class PdfComparison
         int sampled = Math.Min(shared, TextPages);
         reference = PdfInput.MediaBox(reference, sampled, cancellationToken);
         candidate = PdfInput.MediaBox(candidate, sampled, cancellationToken);
-        List<List<Word>> referenceWords = ReadLines(reference, sampled, cancellationToken);
-        List<List<Word>> candidateWords = ReadLines(candidate, sampled, cancellationToken);
+        var referenceWords = ReadLines(reference, sampled, cancellationToken);
+        var candidateWords = ReadLines(candidate, sampled, cancellationToken);
         long matched = 0;
         long total = 0;
         var distances = new List<double>();
-        for (int page = 0; page < Math.Min(referenceWords.Count, candidateWords.Count); page++)
+        foreach (var (a, b) in referenceWords.Zip(candidateWords))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            List<Word> a = referenceWords[page];
-            List<Word> b = candidateWords[page];
             total += Math.Max(a.Count, b.Count);
             matched += CommonSubsequenceLength(a, b, cancellationToken);
             distances.AddRange(UniqueWordDistances(a, b));
@@ -64,14 +62,14 @@ public static class PdfComparison
 
     private static int PageCount(byte[] pdf) => PdfInspection.PageCount(pdf);
 
-    public static List<List<Word>> LineWords(byte[] pdf, int pages) => ReadLines(PdfInput.MediaBox(pdf, pages), pages);
+    public static List<List<Word>> LineWords(byte[] pdf, int pages) =>
+        ReadLines(PdfInput.MediaBox(pdf, pages), pages, default).ToList();
 
-    private static List<List<Word>> ReadLines(byte[] pdf, int pages, CancellationToken cancellationToken = default) =>
-        [
-            .. PdfInspection
-                .ReadLines(pdf, pages, cancellationToken)
-                .Select(page => page.Select(word => new Word(word.Text, word.XMin, word.YMin)).ToList()),
-        ];
+    private static IEnumerable<List<Word>> ReadLines(byte[] pdf, int pages, CancellationToken cancellationToken) =>
+        PdfInspection.ReadLines(pdf, pages, cancellationToken).Select(Origins);
+
+    internal static List<Word> Origins(List<PdfInspection.Word> words) =>
+        words.ConvertAll(word => new Word(word.Text, word.XMin, word.YMin));
 
     /// <summary>The length of the longest common subsequence of the two pages' word texts.</summary>
     public static int CommonSubsequenceLength(IReadOnlyList<Word> a, IReadOnlyList<Word> b) =>
@@ -83,20 +81,39 @@ public static class PdfComparison
         CancellationToken cancellationToken
     )
     {
-        var previous = new int[b.Count + 1];
-        var current = new int[b.Count + 1];
-        for (int i = 1; i <= a.Count; i++)
+        int start = 0,
+            endA = a.Count,
+            endB = b.Count;
+        while (start < endA && start < endB && a[start].Text == b[start].Text)
+        {
+            start++;
+        }
+        while (endA > start && endB > start && a[endA - 1].Text == b[endB - 1].Text)
+        {
+            endA--;
+            endB--;
+        }
+
+        int common = start + (a.Count - endA);
+        if (start == endA || start == endB)
+        {
+            return common;
+        }
+        int width = endB - start;
+        var previous = new int[width + 1];
+        var current = new int[width + 1];
+        for (int i = start; i < endA; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            for (int j = 1; j <= b.Count; j++)
+            string word = a[i].Text;
+            for (int j = 1; j <= width; j++)
             {
-                current[j] = string.Equals(a[i - 1].Text, b[j - 1].Text, StringComparison.Ordinal)
-                    ? previous[j - 1] + 1
-                    : Math.Max(previous[j], current[j - 1]);
+                current[j] =
+                    word == b[start + j - 1].Text ? previous[j - 1] + 1 : Math.Max(previous[j], current[j - 1]);
             }
             (previous, current) = (current, previous);
         }
-        return previous[b.Count];
+        return common + previous[width];
     }
 
     /// <summary>The distance between the top-left corners of each word of two or more characters
@@ -178,15 +195,17 @@ public static class PdfComparison
         {
             for (int x = 0; x < width; x++)
             {
-                if (IsInk(a, x, y))
+                bool left = IsInk(a, x, y);
+                bool right = IsInk(b, x, y);
+                if (left)
                 {
                     referenceInk++;
-                    referenceCovered += HasInkNear(b, x, y, width, height) ? 1 : 0;
+                    referenceCovered += right || HasInkNear(b, x, y, width, height) ? 1 : 0;
                 }
-                if (IsInk(b, x, y))
+                if (right)
                 {
                     candidateInk++;
-                    candidateCovered += HasInkNear(a, x, y, width, height) ? 1 : 0;
+                    candidateCovered += left || HasInkNear(a, x, y, width, height) ? 1 : 0;
                 }
             }
         }
