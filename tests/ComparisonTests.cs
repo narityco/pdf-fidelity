@@ -59,6 +59,23 @@ public sealed class ComparisonTests : IDisposable
     }
 
     [Fact]
+    public void RelaxedModeDistinguishesUnmeasuredTextFromAgreement()
+    {
+        using var pdf = new PdfDocumentBuilder();
+        pdf.AddPage(200, 100).DrawRectangle(new PdfPoint(20, 40), 10, 10, lineWidth: 0, fill: true);
+        byte[] marked = pdf.Build();
+        byte[] blank = Draw(word: "");
+        var relaxed = PageComparison.CompareDocuments(marked, blank, root, "relaxed", false);
+        var page = Assert.Single(relaxed.Pages);
+        Assert.False(page.TextMeasurable);
+        Assert.Equal(0, page.Ink);
+        Assert.Equal("passed", page.Status);
+        Assert.Equal("failed", PageComparison.CompareDocuments(marked, blank, root, "strict", true).Status);
+        var text = PageComparison.CompareDocuments(Draw(), Draw(), root, "text", false);
+        Assert.True(text.Pages[0].TextMeasurable);
+    }
+
+    [Fact]
     public void TextAndInkSamplingLimitsAreIndependent()
     {
         var comparison = PdfComparison.Compare(Draw(11), Draw(11, "changed", change: 11));
@@ -123,6 +140,7 @@ public sealed class ComparisonTests : IDisposable
         Assert.Equal("different", result.Pages[30].Status);
         Assert.Equal("missing-candidate-page", result.Pages[31].Status);
         Assert.Null(result.Pages[31].OverlayImage);
+        Assert.Null(result.Pages[31].TextMeasurable);
         Assert.True(File.Exists(Path.Combine(root, result.Pages[31].ReferenceImage!)));
         Assert.True(result.Text < 100);
         Assert.True(result.Ink < 100);

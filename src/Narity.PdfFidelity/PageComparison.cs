@@ -20,7 +20,11 @@ public sealed record PageResult(
     string? ReferenceImage,
     string? CandidateImage,
     string? OverlayImage
-);
+)
+{
+    /// <summary>False when neither page has words. Null when the pair was not measured.</summary>
+    public bool? TextMeasurable { get; init; }
+}
 
 public sealed record DocumentResult(
     string Status,
@@ -253,7 +257,7 @@ public static class PageComparison
                         images.Reference,
                         images.Candidate,
                         images.Overlay
-                    )
+                    ) { TextMeasurable = total > 0 }
                 );
             }
             catch (Exception exception)
