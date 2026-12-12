@@ -9,6 +9,7 @@
     <None Include="../../LICENSE" Pack="true" PackagePath="/" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
     <EmbeddedResource Include="template.html" />
+    <InternalsVisibleTo Include="PdfFidelity.Tests" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="PDFtoImage" Version="5.2.0" />
     <PackageReference Include="SkiaSharp" Version="3.119.4" />

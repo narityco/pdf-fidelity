@@ -30,6 +30,30 @@ public sealed class FidelityPdfTests : IDisposable
     }
 
     [Theory]
+    [InlineData(SKColorType.Bgra8888, SKAlphaType.Opaque)]
+    [InlineData(SKColorType.Rgba8888, SKAlphaType.Opaque)]
+    [InlineData(SKColorType.Bgra8888, SKAlphaType.Premul)]
+    [InlineData(SKColorType.Rgba8888, SKAlphaType.Premul)]
+    [InlineData(SKColorType.Gray8, SKAlphaType.Opaque)]
+    public void GrayscaleMatchesSkiaForPaddedRowsAndTransparency(SKColorType format, SKAlphaType alpha)
+    {
+        using var bitmap = new SKBitmap(new SKImageInfo(3, 2, format, alpha), 32);
+        bitmap.Pixels =
+        [
+            SKColors.Red,
+            SKColors.Blue,
+            SKColors.White,
+            SKColors.Black,
+            new SKColor(71, 133, 239, 123),
+            SKColors.Green,
+        ];
+        byte[] expected = bitmap
+            .Pixels.Select(color => (byte)Math.Round(0.299 * color.Red + 0.587 * color.Green + 0.114 * color.Blue))
+            .ToArray();
+        Assert.Equal(expected, PdfInspection.Grayscale(bitmap).Pixels);
+    }
+
+    [Theory]
     [InlineData(null, 2)]
     [InlineData(1, 1)]
     [InlineData(99, 2)]
