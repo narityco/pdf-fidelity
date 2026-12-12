@@ -91,7 +91,7 @@ public static class PdfTextCommands
     public static IReadOnlyList<TextPage> Read(string path, int? selectedPage, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using Stream input = PdfInput.OpenMediaBox(path, selectedPage, cancellationToken);
+        using Stream input = PdfInput.OpenForMeasurement(path, selectedPage, cancellationToken);
         using PdfDocument document = PdfDocument.Open(input);
         if (selectedPage is <= 0 || selectedPage > document.NumberOfPages)
         {

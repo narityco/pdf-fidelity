@@ -237,7 +237,7 @@ public static class PdfInspection
 
     public static List<Image> Images(byte[] pdf)
     {
-        using PdfDocument document = PdfDocument.Open(pdf);
+        using PdfDocument document = PdfDocument.Open(PdfInput.MediaBox(pdf, null));
         return
         [
             .. document

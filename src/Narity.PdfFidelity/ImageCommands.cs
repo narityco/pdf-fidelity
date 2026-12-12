@@ -104,8 +104,8 @@ public static class ImageCommands
         {
             throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
         }
-        using Stream referenceStream = PdfInput.OpenMediaBox(reference, pages, cancellationToken);
-        using Stream candidateStream = PdfInput.OpenMediaBox(candidate, pages, cancellationToken);
+        using Stream referenceStream = PdfInput.OpenForMeasurement(reference, pages, cancellationToken);
+        using Stream candidateStream = PdfInput.OpenForMeasurement(candidate, pages, cancellationToken);
         int shared = Math.Min(
             Conversion.GetPageCount(referenceStream, leaveOpen: true),
             Conversion.GetPageCount(candidateStream, leaveOpen: true)

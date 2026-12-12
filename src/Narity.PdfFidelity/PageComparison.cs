@@ -97,15 +97,16 @@ public static class PageComparison
         CancellationToken cancellationToken = default
     )
     {
-        reference = PdfInput.MediaBox(reference, null, cancellationToken);
-        candidate = PdfInput.MediaBox(candidate, null, cancellationToken);
+        var unsupported = new HashSet<int>();
+        reference = PdfInput.MediaBox(reference, null, cancellationToken, i => unsupported.Add(i));
+        candidate = PdfInput.MediaBox(candidate, null, cancellationToken, i => unsupported.Add(i));
         using var first = TextDocument.Open(reference);
         using var second = TextDocument.Open(candidate);
         return Compare(
             first.NumberOfPages,
             second.NumberOfPages,
-            index => ReadPage(first, reference, index),
-            index => ReadPage(second, candidate, index),
+            index => ReadPage(first, reference, index, unsupported),
+            index => ReadPage(second, candidate, index, unsupported),
             artifacts,
             prefix,
             strict,
@@ -113,8 +114,12 @@ public static class PageComparison
         );
     }
 
-    private static PageData ReadPage(TextDocument document, byte[] pdf, int index)
+    private static PageData ReadPage(TextDocument document, byte[] pdf, int index, HashSet<int>? unsupported = null)
     {
+        if (unsupported?.Contains(index) == true)
+        {
+            PdfInput.RejectScale(index);
+        }
         var page = document.GetPage(index + 1);
         var words = PdfInspection.PageWords(page).ConvertAll(w => new PdfComparison.Word(w.Text, w.XMin, w.YMin));
         return new PageData(page.Width, page.Height, PdfInspection.RenderPage(pdf, index), words);
@@ -256,7 +261,9 @@ public static class PageComparison
                 pages.Add(
                     new(
                         index + 1,
-                        "comparison-error:" + exception.GetBaseException().GetType().Name,
+                        exception is NotSupportedException
+                            ? "comparison-error:" + exception.Message
+                            : "comparison-error:" + exception.GetBaseException().GetType().Name,
                         null,
                         null,
                         null,

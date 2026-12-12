@@ -385,6 +385,33 @@ public sealed class FidelityPdfTests : IDisposable
     }
 
     [Theory]
+    [InlineData(0, 2)]
+    [InlineData(90, 2)]
+    [InlineData(270, 1.5)]
+    public async Task MeasurementsRejectUnsupportedPhysicalScale(int rotation, double unit)
+    {
+        string Input(double scale) => RawPdf("unit-" + scale.ToString(CultureInfo.InvariantCulture), [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            FormattableString.Invariant($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate {rotation} /UserUnit {scale} /Resources << >> >>"),
+        ]);
+
+        string normal = Input(1);
+        string scaled = Input(unit);
+        var a = File.ReadAllBytes(normal);
+        var b = File.ReadAllBytes(scaled);
+        Assert.Equal("passed", PageComparison.CompareDocuments(a, a, _root, "normal", true).Status);
+        Assert.Throws<NotSupportedException>(() => PdfComparison.Compare(a, b));
+        Assert.Throws<NotSupportedException>(() => PageComparison.Split(b));
+        Assert.Throws<NotSupportedException>(() => PdfTextCommands.Read(scaled, 1, default));
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            ImageCommands.OverlayAsync(normal, scaled, Path.Combine(_root, "scaled"), 72, null, default));
+        string output = Path.Combine(_root, "pages");
+        Assert.Equal(1, await FidelityCli.RunAsync(["pages", normal, scaled, output]));
+        Assert.Contains("/UserUnit", await File.ReadAllTextAsync(Path.Combine(output, "pages.json")));
+    }
+
+    [Theory]
     [InlineData(2)]
     [InlineData(1.5)]
     public void Input_RestrictedCroppedPdf_PreservesNumericUserUnit(double unit)
