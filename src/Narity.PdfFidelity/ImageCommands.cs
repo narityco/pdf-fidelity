@@ -104,6 +104,10 @@ public static class ImageCommands
         {
             throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
         }
+        if (Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output).Any())
+        {
+            throw new IOException("Use an empty output directory to avoid mixing comparisons.");
+        }
         using Stream referenceStream = PdfInput.OpenForMeasurement(reference, pages, cancellationToken);
         using Stream candidateStream = PdfInput.OpenForMeasurement(candidate, pages, cancellationToken);
         int shared = Math.Min(
@@ -265,7 +269,7 @@ public static class ImageCommands
     {
         using SKImage image = SKImage.FromBitmap(bitmap);
         using SKData encoded = image.Encode(format, quality);
-        using FileStream destination = File.Create(path);
+        using FileStream destination = File.Open(path, format == SKEncodedImageFormat.Png ? FileMode.CreateNew : FileMode.Create, FileAccess.Write);
         encoded.SaveTo(destination);
     }
 }

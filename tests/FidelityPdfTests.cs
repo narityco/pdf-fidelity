@@ -181,6 +181,23 @@ public sealed class FidelityPdfTests : IDisposable
     }
 
     [Fact]
+    public async Task OverlayRejectsExistingOutputWithoutReplacingFiles()
+    {
+        string output = Path.Combine(_root, "reuse");
+        string input = Pdf("three", 3);
+        await ImageCommands.OverlayAsync(input, input, output, 72, null, default);
+        var original = Directory.GetFiles(output).ToDictionary(path => path, File.ReadAllBytes);
+        Assert.Equal(9, original.Count);
+        await Assert.ThrowsAsync<IOException>(() =>
+            ImageCommands.OverlayAsync(input, input, output, 144, 1, default));
+        Assert.Equal(original.Count, Directory.GetFiles(output).Length);
+        foreach (var (path, bytes) in original)
+        {
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+        }
+    }
+
+    [Fact]
     public async Task Overlay_InvalidPdf_DoesNotWriteImages()
     {
         string invalid = Path.Combine(_root, "invalid.pdf");
