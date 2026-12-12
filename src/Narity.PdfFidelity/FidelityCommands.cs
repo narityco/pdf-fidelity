@@ -18,7 +18,10 @@ public static class FidelityCommands
         PdfPair.ValidateId(pair.Id);
         // Preserve the familiar fixed decimals where they represent the exact value.
         static string Number(double value, int digits) =>
-            value.ToString(Math.Round(value, digits) == value ? (digits == 1 ? "F1" : "F2") : "R", CultureInfo.InvariantCulture);
+            value.ToString(
+                Math.Round(value, digits) == value ? (digits == 1 ? "F1" : "F2") : "R",
+                CultureInfo.InvariantCulture
+            );
 
         string drift = comparison.Drift is double distance ? Number(distance, 2) : "none";
         return string.Create(

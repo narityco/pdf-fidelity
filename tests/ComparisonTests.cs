@@ -36,7 +36,9 @@ public sealed class ComparisonTests : IDisposable
         Assert.Throws<OperationCanceledException>(() => pair.Compare(token));
         Assert.Throws<OperationCanceledException>(() => PdfComparison.Compare([], [], token));
         Assert.Throws<OperationCanceledException>(() => PageComparison.Split([], token));
-        Assert.Throws<OperationCanceledException>(() => PageComparison.CompareDocuments([], [], root, "check", true, token));
+        Assert.Throws<OperationCanceledException>(() =>
+            PageComparison.CompareDocuments([], [], root, "check", true, token)
+        );
         Assert.Throws<OperationCanceledException>(() => ImageCommands.CreateImages(root, ["pair"], token));
         await Assert.ThrowsAsync<OperationCanceledException>(() => FidelityReport.CreateAsync([pair], root, token));
         Assert.Empty(Directory.GetFileSystemEntries(root));

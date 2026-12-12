@@ -42,13 +42,14 @@ public static class PageComparison
 {
     public sealed record PagePdf(byte[] Bytes, double Width, double Height);
 
-    private sealed record PageData(double Width, double Height, PdfComparison.Gray Raster, List<PdfComparison.Word> Words);
-
-    private sealed record PageImages(
-        string? Reference,
-        string? Candidate,
-        string? Overlay
+    private sealed record PageData(
+        double Width,
+        double Height,
+        PdfComparison.Gray Raster,
+        List<PdfComparison.Word> Words
     );
+
+    private sealed record PageImages(string? Reference, string? Candidate, string? Overlay);
 
     public static IReadOnlyList<PagePdf> Split(byte[] pdf) => Split(pdf, default);
 
@@ -64,8 +65,18 @@ public static class PageComparison
         {
             cancellationToken.ThrowIfCancellationRequested();
             PdfPage page = source.Pages[index];
+            bool quarterTurn = Math.Abs(page.Rotate % 180) == 90;
+            double width = quarterTurn ? page.Height.Point : page.Width.Point;
+            double height = quarterTurn ? page.Width.Point : page.Height.Point;
+            if (source.PageCount == 1)
+            {
+                pages.Add(new((byte[])pdf.Clone(), width, height));
+                break;
+            }
             using var original = keepCatalog ? new MemoryStream(pdf) : null;
-            using var single = original is null ? new PdfDocument() : PdfReader.Open(original, PdfDocumentOpenMode.Modify);
+            using var single = original is null
+                ? new PdfDocument()
+                : PdfReader.Open(original, PdfDocumentOpenMode.Modify);
             if (keepCatalog)
             {
                 for (int i = single.PageCount - 1; i >= 0; i--)
@@ -83,14 +94,7 @@ public static class PageComparison
             }
             using var output = new MemoryStream();
             single.Save(output, closeStream: false);
-            bool quarterTurn = Math.Abs(page.Rotate % 180) == 90;
-            pages.Add(
-                new(
-                    output.ToArray(),
-                    quarterTurn ? page.Height.Point : page.Width.Point,
-                    quarterTurn ? page.Width.Point : page.Height.Point
-                )
-            );
+            pages.Add(new(output.ToArray(), width, height));
         }
         return pages;
     }
@@ -147,16 +151,17 @@ public static class PageComparison
         string prefix,
         bool strict,
         CancellationToken cancellationToken = default
-    ) => Compare(
-        reference.Count,
-        candidate.Count,
-        index => ReadPage(reference[index]),
-        index => ReadPage(candidate[index]),
-        artifacts,
-        prefix,
-        strict,
-        cancellationToken
-    );
+    ) =>
+        Compare(
+            reference.Count,
+            candidate.Count,
+            index => ReadPage(reference[index]),
+            index => ReadPage(candidate[index]),
+            artifacts,
+            prefix,
+            strict,
+            cancellationToken
+        );
 
     [SuppressMessage(
         "Design",
@@ -263,7 +268,10 @@ public static class PageComparison
                         images.Reference,
                         images.Candidate,
                         images.Overlay
-                    ) { TextMeasurable = total > 0 }
+                    )
+                    {
+                        TextMeasurable = total > 0,
+                    }
                 );
             }
             catch (Exception exception) when (exception is not OperationCanceledException)

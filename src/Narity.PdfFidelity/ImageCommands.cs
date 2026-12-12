@@ -274,7 +274,11 @@ public static class ImageCommands
     {
         using SKImage image = SKImage.FromBitmap(bitmap);
         using SKData encoded = image.Encode(format, quality);
-        using FileStream destination = File.Open(path, format == SKEncodedImageFormat.Png ? FileMode.CreateNew : FileMode.Create, FileAccess.Write);
+        using FileStream destination = File.Open(
+            path,
+            format == SKEncodedImageFormat.Png ? FileMode.CreateNew : FileMode.Create,
+            FileAccess.Write
+        );
         encoded.SaveTo(destination);
     }
 }

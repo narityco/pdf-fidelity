@@ -56,9 +56,11 @@ public static class PdfInspection
     }
 
     internal static List<Word> PageWords(Page page) =>
-        OrderByLine(page.GetWords(WordExtractor)
-            .Where(word => !string.IsNullOrWhiteSpace(word.Text))
-            .Select(word => (page.Height - word.Letters[0].StartBaseLine.Y, ToWord(page, word))));
+        OrderByLine(
+            page.GetWords(WordExtractor)
+                .Where(word => !string.IsNullOrWhiteSpace(word.Text))
+                .Select(word => (page.Height - word.Letters[0].StartBaseLine.Y, ToWord(page, word)))
+        );
 
     /// <summary>Orders words by line. A line starts at the highest unassigned word and takes every word within
     /// <see cref="LineTolerance"/> of that first word's baseline. Each line then reads from left to right.</summary>
@@ -82,8 +84,10 @@ public static class PdfInspection
 
     public static Word ToWord(Page page, UglyToad.PdfPig.Content.Word word)
     {
-        double left = double.PositiveInfinity, bottom = double.PositiveInfinity;
-        double right = double.NegativeInfinity, top = double.NegativeInfinity;
+        double left = double.PositiveInfinity,
+            bottom = double.PositiveInfinity;
+        double right = double.NegativeInfinity,
+            top = double.NegativeInfinity;
         foreach (Letter letter in word.Letters)
         {
             var box = letter.GlyphRectangleLoose;
@@ -134,7 +138,11 @@ public static class PdfInspection
         using var stream = new MemoryStream(pdf);
         using var bitmap =
             OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() || OperatingSystem.IsWindows()
-                ? Conversion.ToImage(stream, page: page, options: new RenderOptions(Dpi: 72, WithAnnotations: true, WithFormFill: true))
+                ? Conversion.ToImage(
+                    stream,
+                    page: page,
+                    options: new RenderOptions(Dpi: 72, WithAnnotations: true, WithFormFill: true)
+                )
                 : throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
         byte[] pixels =
         [

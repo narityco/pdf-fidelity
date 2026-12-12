@@ -64,8 +64,7 @@ public static class PdfComparison
 
     private static int PageCount(byte[] pdf) => PdfInspection.PageCount(pdf);
 
-    public static List<List<Word>> LineWords(byte[] pdf, int pages) =>
-        ReadLines(PdfInput.MediaBox(pdf, pages), pages);
+    public static List<List<Word>> LineWords(byte[] pdf, int pages) => ReadLines(PdfInput.MediaBox(pdf, pages), pages);
 
     private static List<List<Word>> ReadLines(byte[] pdf, int pages, CancellationToken cancellationToken = default) =>
         [
@@ -78,7 +77,11 @@ public static class PdfComparison
     public static int CommonSubsequenceLength(IReadOnlyList<Word> a, IReadOnlyList<Word> b) =>
         CommonSubsequenceLength(a, b, default);
 
-    internal static int CommonSubsequenceLength(IReadOnlyList<Word> a, IReadOnlyList<Word> b, CancellationToken cancellationToken)
+    internal static int CommonSubsequenceLength(
+        IReadOnlyList<Word> a,
+        IReadOnlyList<Word> b,
+        CancellationToken cancellationToken
+    )
     {
         var previous = new int[b.Count + 1];
         var current = new int[b.Count + 1];

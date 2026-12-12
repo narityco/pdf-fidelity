@@ -5,8 +5,8 @@ namespace Narity.PdfFidelity;
 
 public static class PdfInput
 {
-    public static Stream OpenMediaBox(string path, int? pages, CancellationToken cancellationToken)
-        => (Stream?)Normalize(() => File.OpenRead(path), pages, cancellationToken) ?? File.OpenRead(path);
+    public static Stream OpenMediaBox(string path, int? pages, CancellationToken cancellationToken) =>
+        (Stream?)Normalize(() => File.OpenRead(path), pages, cancellationToken) ?? File.OpenRead(path);
 
     internal static Stream OpenForMeasurement(string path, int? pages, CancellationToken cancellationToken) =>
         (Stream?)Normalize(() => File.OpenRead(path), pages, cancellationToken, RejectScale) ?? File.OpenRead(path);
@@ -21,7 +21,12 @@ public static class PdfInput
         Action<int>? unsupportedScale = null
     )
     {
-        using var normalized = Normalize(() => new MemoryStream(pdf), pages, cancellationToken, unsupportedScale ?? RejectScale);
+        using var normalized = Normalize(
+            () => new MemoryStream(pdf),
+            pages,
+            cancellationToken,
+            unsupportedScale ?? RejectScale
+        );
         return normalized?.ToArray() ?? pdf;
     }
 
