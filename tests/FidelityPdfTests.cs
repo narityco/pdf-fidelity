@@ -109,6 +109,12 @@ public sealed class FidelityPdfTests : IDisposable
         Assert.Equal(400, overlay.Width);
         Assert.Equal(320, overlay.Height);
         Assert.Equal(SKColors.White, overlay.GetPixel(390, 310));
+        using var black = SKBitmap.Decode(Path.Combine(output, "page1-a-reference-black.png"));
+        using var blue = SKBitmap.Decode(Path.Combine(output, "page1-b-candidate-blue.png"));
+        Assert.Equal(SKColors.Black, black.GetPixel(50, 150));
+        Assert.Equal(SKColors.Blue, blue.GetPixel(50, 270));
+        Assert.Equal(SKColors.White, black.GetPixel(50, 270));
+        Assert.Equal(SKColors.White, blue.GetPixel(350, 150));
     }
 
     [Theory]

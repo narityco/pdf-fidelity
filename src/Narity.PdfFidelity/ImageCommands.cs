@@ -174,21 +174,25 @@ public static class ImageCommands
         CancellationToken cancellationToken
     )
     {
-        int width = Math.Max(a.Width, b.Width),
-            height = Math.Max(a.Height, b.Height);
+        int aWidth = a.Width, aHeight = a.Height;
+        int bWidth = b.Width, bHeight = b.Height;
+        int width = Math.Max(aWidth, bWidth),
+            height = Math.Max(aHeight, bHeight);
         SKColor[] aa = a.Pixels,
             bb = b.Pixels;
-        var black = new SKColor[width * height];
-        var blue = new SKColor[width * height];
-        var overlay = new SKColor[width * height];
+        // Both input arrays are copies. Reuse each one when padding is unnecessary.
+        int count = checked(width * height);
+        var black = aa.Length == count ? aa : new SKColor[count];
+        var blue = bb.Length == count ? bb : new SKColor[count];
+        var overlay = new SKColor[count];
         for (int y = 0; y < height; y++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             for (int x = 0; x < width; x++)
             {
                 int value = x + y * width;
-                int referenceGray = x < a.Width && y < a.Height ? Gray(aa[x + y * a.Width]) : 255;
-                int candidateGray = x < b.Width && y < b.Height ? Gray(bb[x + y * b.Width]) : 255;
+                int referenceGray = x < aWidth && y < aHeight ? Gray(aa[x + y * aWidth]) : 255;
+                int candidateGray = x < bWidth && y < bHeight ? Gray(bb[x + y * bWidth]) : 255;
                 black[value] = new SKColor((byte)referenceGray, (byte)referenceGray, (byte)referenceGray);
                 blue[value] = new SKColor((byte)candidateGray, (byte)candidateGray, 255);
                 int alpha = (255 - candidateGray) / 2;
