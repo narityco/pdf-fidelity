@@ -196,15 +196,17 @@ public static class PdfComparison
         {
             for (int x = 0; x < width; x++)
             {
-                if (IsInk(a, x, y))
+                bool left = IsInk(a, x, y);
+                bool right = IsInk(b, x, y);
+                if (left)
                 {
                     referenceInk++;
-                    referenceCovered += HasInkNear(b, x, y, width, height) ? 1 : 0;
+                    referenceCovered += right || HasInkNear(b, x, y, width, height) ? 1 : 0;
                 }
-                if (IsInk(b, x, y))
+                if (right)
                 {
                     candidateInk++;
-                    candidateCovered += HasInkNear(a, x, y, width, height) ? 1 : 0;
+                    candidateCovered += left || HasInkNear(a, x, y, width, height) ? 1 : 0;
                 }
             }
         }

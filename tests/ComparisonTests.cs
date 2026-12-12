@@ -72,6 +72,20 @@ public sealed class ComparisonTests : IDisposable
     }
 
     [Fact]
+    public void InkUsesTheSharedAreaAndOnePixelTolerance()
+    {
+        var reference = new PdfComparison.Gray(3, 2, [0, 255, 159, 255, 255, 255]);
+        var exact = new PdfComparison.Gray(3, 2, [0, 255, 159, 255, 255, 255]);
+        var diagonal = new PdfComparison.Gray(3, 2, [255, 255, 255, 255, 0, 255]);
+        var partial = new PdfComparison.Gray(3, 2, [0, 255, 160, 255, 255, 255]);
+        var outside = new PdfComparison.Gray(4, 2, [255, 255, 255, 0, 255, 255, 255, 255]);
+        Assert.Equal(1, PdfComparison.InkF1([reference], [exact]));
+        Assert.Equal(1, PdfComparison.InkF1([reference], [diagonal]));
+        Assert.Equal(2.0 / 3, PdfComparison.InkF1([reference], [partial]));
+        Assert.Equal(0, PdfComparison.InkF1([reference], [outside]));
+    }
+
+    [Fact]
     public void ScoresSharedPagesAndKeepsBothPageCounts()
     {
         Assert.Equal(new Comparison(1, 2, 100, 0, 100), PdfComparison.Compare(Draw(), Draw(2)));
