@@ -251,6 +251,32 @@ public sealed class FidelityPdfTests : IDisposable
         Assert.Equal(yMax, word.YMax, precision: 3);
         Assert.InRange(word.XMin, 0, word.XMax);
         Assert.InRange(word.YMin, 0, word.YMax);
+        var bounds = Assert.Single(PdfInspection.LineWords(File.ReadAllBytes(input), 1)[0]);
+        Assert.Equal(new PdfInspection.Word(word.Text, word.XMin, word.YMin, word.XMax, word.YMax), bounds);
+    }
+
+    [Theory]
+    [InlineData(0, "1 0.2 0.1 1")]
+    [InlineData(90, "1 0 0 1")]
+    [InlineData(180, "1 0 0 1")]
+    [InlineData(270, "1 0 0 1")]
+    public void RotatedAndSkewedWordsRetainPointDrift(int rotation, string matrix)
+    {
+        byte[] Input(string name, string location)
+        {
+            string content = $"BT /F1 12 Tf {matrix} {location} Tm (anchor) Tj ET\n";
+            return File.ReadAllBytes(RawPdf(name, [
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                FormattableString.Invariant($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate {rotation} /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"),
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                FormattableString.Invariant($"<< /Length {content.Length} >>\nstream\n{content}endstream"),
+            ]));
+        }
+        byte[] first = Input("first", "60 60");
+        var bounds = Assert.Single(PdfInspection.LineWords(first, 1)[0]);
+        Assert.True(bounds.XMin < bounds.XMax && bounds.YMin < bounds.YMax);
+        Assert.Equal(5, PdfComparison.Compare(first, Input("second", "63 64")).Drift!.Value, 4);
     }
 
     [Theory]

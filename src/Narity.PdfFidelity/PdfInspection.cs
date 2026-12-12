@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using PDFtoImage;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.DocumentLayoutAnalysis;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.PageSegmenter;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.ReadingOrderDetector;
@@ -78,14 +79,28 @@ public static class PdfInspection
         return ordered;
     }
 
-    public static Word ToWord(Page page, UglyToad.PdfPig.Content.Word word) =>
-        new(
-            word.Text,
-            word.Letters.Min(letter => letter.GlyphRectangleLoose.Left),
-            page.Height - word.Letters.Max(letter => letter.GlyphRectangleLoose.Top),
-            word.Letters.Max(letter => letter.GlyphRectangleLoose.Right),
-            page.Height - word.Letters.Min(letter => letter.GlyphRectangleLoose.Bottom)
-        );
+    public static Word ToWord(Page page, UglyToad.PdfPig.Content.Word word)
+    {
+        double left = double.PositiveInfinity, bottom = double.PositiveInfinity;
+        double right = double.NegativeInfinity, top = double.NegativeInfinity;
+        foreach (Letter letter in word.Letters)
+        {
+            var box = letter.GlyphRectangleLoose;
+            Include(box.TopLeft);
+            Include(box.TopRight);
+            Include(box.BottomLeft);
+            Include(box.BottomRight);
+        }
+        return new Word(word.Text, left, page.Height - top, right, page.Height - bottom);
+
+        void Include(PdfPoint point)
+        {
+            left = Math.Min(left, point.X);
+            right = Math.Max(right, point.X);
+            bottom = Math.Min(bottom, point.Y);
+            top = Math.Max(top, point.Y);
+        }
+    }
 
     // A PDF can embed one font as several subsets (for example Latin and Greek glyphs).
     // A word must not split where its glyphs change subset.
