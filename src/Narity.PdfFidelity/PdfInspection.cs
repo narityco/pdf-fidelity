@@ -38,7 +38,10 @@ public static class PdfInspection
 
     /// <summary>Returns each page's words in line order: lines from top to bottom by baseline, words from left to
     /// right. The order depends only on positions, not on how a segmenter groups words into blocks.</summary>
-    public static List<List<Word>> LineWords(byte[] pdf, int lastPage)
+    public static List<List<Word>> LineWords(byte[] pdf, int lastPage) =>
+        ReadLines(PdfInput.MediaBox(pdf, lastPage), lastPage);
+
+    internal static List<List<Word>> ReadLines(byte[] pdf, int lastPage)
     {
         using PdfDocument document = PdfDocument.Open(pdf);
         int last = Math.Min(lastPage, document.NumberOfPages);
@@ -94,12 +97,15 @@ public static class PdfInspection
             ? name[7..]
             : name;
 
+    public static List<PdfComparison.Gray> Rasterize(byte[] pdf, int pages) =>
+        Render(PdfInput.MediaBox(pdf, pages), pages);
+
     [SuppressMessage(
         "Interoperability",
         "CA1416",
         Justification = "The runtime guard limits PDFtoImage calls to supported macOS, Linux, and Windows hosts."
     )]
-    public static List<PdfComparison.Gray> Rasterize(byte[] pdf, int pages)
+    internal static List<PdfComparison.Gray> Render(byte[] pdf, int pages)
     {
         using var stream = new MemoryStream(pdf);
         var result = new List<PdfComparison.Gray>();
@@ -107,7 +113,7 @@ public static class PdfInspection
         {
             using var bitmap =
                 OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() || OperatingSystem.IsWindows()
-                    ? Conversion.ToImage(stream, page: page, leaveOpen: true, options: new RenderOptions(Dpi: 72))
+                    ? Conversion.ToImage(stream, page: page, leaveOpen: true, options: new RenderOptions(Dpi: 72, WithAnnotations: true, WithFormFill: true))
                     : throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
             byte[] pixels =
             [
@@ -138,7 +144,7 @@ public static class PdfInspection
 
     public static List<List<Word>> Words(byte[] pdf, int firstPage = 1, int? lastPage = null)
     {
-        using PdfDocument document = PdfDocument.Open(pdf);
+        using PdfDocument document = PdfDocument.Open(PdfInput.MediaBox(pdf, lastPage));
         int last = Math.Min(lastPage ?? document.NumberOfPages, document.NumberOfPages);
         ArgumentOutOfRangeException.ThrowIfLessThan(firstPage, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(firstPage, document.NumberOfPages);

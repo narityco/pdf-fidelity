@@ -6,9 +6,19 @@ namespace Narity.PdfFidelity;
 public static class PdfInput
 {
     public static Stream OpenMediaBox(string path, int? pages, CancellationToken cancellationToken)
+        => (Stream?)Normalize(() => File.OpenRead(path), pages, cancellationToken) ?? File.OpenRead(path);
+
+    internal static byte[] MediaBox(byte[] pdf, int? pages, CancellationToken cancellationToken = default)
+    {
+        using var normalized = Normalize(() => new MemoryStream(pdf), pages, cancellationToken);
+        return normalized?.ToArray() ?? pdf;
+    }
+
+    private static MemoryStream? Normalize(Func<Stream> open, int? pages, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using (PdfDocument document = PdfReader.Open(path, PdfDocumentOpenMode.Import))
+        using var input = open();
+        using (PdfDocument document = PdfReader.Open(input, PdfDocumentOpenMode.Import))
         {
             int requested = Math.Min(document.PageCount, pages ?? document.PageCount);
             bool cropped = false;
@@ -21,11 +31,12 @@ public static class PdfInput
             }
             if (cropped)
             {
+                using var original = open();
                 PdfDocument copy;
                 bool restricted = false;
                 try
                 {
-                    copy = PdfReader.Open(path, PdfDocumentOpenMode.Modify);
+                    copy = PdfReader.Open(original, PdfDocumentOpenMode.Modify);
                 }
                 catch (PdfReaderException error)
                 {
@@ -72,6 +83,6 @@ public static class PdfInput
                 }
             }
         }
-        return File.OpenRead(path);
+        return null;
     }
 }

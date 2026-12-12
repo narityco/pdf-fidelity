@@ -137,6 +137,29 @@ public sealed class FidelityPdfTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, 0, 0)]
+    [InlineData(true, 25, 0)]
+    [InlineData(false, 25, 90)]
+    [InlineData(true, 0, 270)]
+    public async Task ScoresAndPagesUseMediaBox(bool inherited, int origin, int rotation)
+    {
+        string a = CroppedPdf("cropped", true, inherited, origin, origin, rotation);
+        string b = CroppedPdf("full", false, inherited, origin, origin, rotation);
+        byte[] first = await File.ReadAllBytesAsync(a);
+        byte[] second = await File.ReadAllBytesAsync(b);
+        Assert.Equal(new Comparison(1, 1, 100, 0, 100), PdfComparison.Compare(first, second));
+        string output = Path.Combine(_root, "pages");
+        Assert.Equal(0, await FidelityCli.RunAsync(["pages", a, b, output]));
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "pages.json")));
+        var result = json.RootElement.GetProperty("pages")[0];
+        Assert.Equal("passed", result.GetProperty("status").GetString());
+        using var image = SKBitmap.Decode(Path.Combine(output, result.GetProperty("referenceImage").GetString()!));
+        Assert.Equal(rotation == 0 ? 200 : 100, image.Width);
+        Assert.Equal(rotation == 0 ? 100 : 200, image.Height);
+        Assert.Equal(first, await File.ReadAllBytesAsync(a));
+    }
+
+    [Theory]
     [InlineData(0, null)]
     [InlineData(-1, null)]
     [InlineData(72, 0)]

@@ -21,8 +21,11 @@ public static class PdfComparison
             return new Comparison(referencePages, candidatePages, 0, null, 0);
         }
 
-        List<List<Word>> referenceWords = LineWords(reference, Math.Min(shared, TextPages));
-        List<List<Word>> candidateWords = LineWords(candidate, Math.Min(shared, TextPages));
+        int sampled = Math.Min(shared, TextPages);
+        reference = PdfInput.MediaBox(reference, sampled);
+        candidate = PdfInput.MediaBox(candidate, sampled);
+        List<List<Word>> referenceWords = ReadLines(reference, sampled);
+        List<List<Word>> candidateWords = ReadLines(candidate, sampled);
         long matched = 0;
         long total = 0;
         var distances = new List<double>();
@@ -51,9 +54,12 @@ public static class PdfComparison
     private static int PageCount(byte[] pdf) => PdfInspection.PageCount(pdf);
 
     public static List<List<Word>> LineWords(byte[] pdf, int pages) =>
+        ReadLines(PdfInput.MediaBox(pdf, pages), pages);
+
+    private static List<List<Word>> ReadLines(byte[] pdf, int pages) =>
         [
             .. PdfInspection
-                .LineWords(pdf, pages)
+                .ReadLines(pdf, pages)
                 .Select(page => page.Select(word => new Word(word.Text, word.XMin, word.YMin)).ToList()),
         ];
 
@@ -103,7 +109,7 @@ public static class PdfComparison
     /// <summary>A grayscale page, one byte per pixel, row by row.</summary>
     public sealed record Gray(int Width, int Height, byte[] Pixels);
 
-    private static List<Gray> Rasterize(byte[] pdf, int pages) => PdfInspection.Rasterize(pdf, pages);
+    private static List<Gray> Rasterize(byte[] pdf, int pages) => PdfInspection.Render(pdf, pages);
 
     /// <summary>The F1 score of ink agreement over all page pairs. A pixel darker than 160 is ink.
     /// One side's ink counts as covered when the other side has ink within one pixel, so a 1 pt

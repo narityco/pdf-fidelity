@@ -47,7 +47,7 @@ public static class PageComparison
 
     public static IReadOnlyList<PagePdf> Split(byte[] pdf)
     {
-        using var stream = new MemoryStream(pdf);
+        using var stream = new MemoryStream(PdfInput.MediaBox(pdf, null));
         using PdfDocument source = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
         var pages = new List<PagePdf>();
         foreach (PdfPage page in source.Pages)
