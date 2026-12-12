@@ -2,16 +2,31 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Narity.PdfFidelity;
 
 [System.ComponentModel.Localizable(false)]
 public static class FidelityCommands
 {
-    private static readonly JsonSerializerOptions PayloadOptions = new()
+    // Keep only paths in memory. Serialize each JPEG when the report stream reaches it.
+    [JsonConverter(typeof(PreviewConverter))]
+    private readonly record struct Preview(string Path);
+
+    private sealed class PreviewConverter : JsonConverter<Preview>
     {
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    };
+        public override Preview Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, Preview preview, JsonSerializerOptions options)
+        {
+            string uri = "data:image/jpeg;base64," + Convert.ToBase64String(File.ReadAllBytes(preview.Path));
+            // Base64 contains no HTML delimiters. Avoid expanding each plus sign to a Unicode escape.
+            writer.WriteStringValue(
+                JsonEncodedText.Encode(uri, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping)
+            );
+        }
+    }
 
     public static string MetricRow(PdfPair pair, Comparison comparison)
     {
@@ -74,7 +89,7 @@ public static class FidelityCommands
         var metrics = ReadMetrics(work);
         var (rows, summary) = corpus ?? (new JsonArray(), new JsonObject());
         var samples = new JsonArray();
-        var plates = new JsonObject();
+        var plates = new Dictionary<string, Preview>(StringComparer.Ordinal);
         (string Suffix, string Key)[] views = [("", "overlay"), ("-ref", "reference"), ("-ours", "candidate")];
         foreach (PdfPair report in reports)
         {
@@ -113,14 +128,14 @@ public static class FidelityCommands
                 cancellationToken.ThrowIfCancellationRequested();
                 foreach (var view in views)
                 {
-                    plates[FormattableString.Invariant($"{id}-{page}-{view.Key}")] = DataUri(
+                    plates[FormattableString.Invariant($"{id}-{page}-{view.Key}")] = new Preview(
                         Path.Combine(work, "web", FormattableString.Invariant($"{id}-page{page}{view.Suffix}.jpg"))
                     );
                 }
             }
         }
         var gallery = new JsonArray();
-        var shots = new JsonObject();
+        var shots = new Dictionary<string, Preview>(StringComparer.Ordinal);
         string index = Path.Combine(work, "corpus-index.tsv");
         if (corpus is not null && File.Exists(index))
         {
@@ -153,7 +168,7 @@ public static class FidelityCommands
                     string path = Path.Combine(work, "corpusweb", fields[2] + view.Suffix + ".jpg");
                     if (File.Exists(path))
                     {
-                        shots[fields[2] + "-" + view.Key] = DataUri(path);
+                        shots[fields[2] + "-" + view.Key] = new Preview(path);
                     }
                 }
             }
@@ -172,19 +187,16 @@ public static class FidelityCommands
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var payload = new JsonObject
+        var payload = new
         {
-            ["plates"] = plates,
-            ["rows"] = rows,
-            ["samples"] = samples,
-            ["summary"] = summary,
-            ["findings"] = findings,
-            ["meta"] = new JsonObject
-            {
-                ["built"] = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            },
-            ["gallery"] = gallery,
-            ["shots"] = shots,
+            plates,
+            rows,
+            samples,
+            summary,
+            findings,
+            meta = new { built = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) },
+            gallery,
+            shots,
         };
         string output = Path.Combine(work, "fidelity.html");
         using Stream templateStream = typeof(FidelityCommands).Assembly.GetManifestResourceStream(
@@ -192,20 +204,26 @@ public static class FidelityCommands
         ) ?? throw new InvalidDataException("Missing HTML template.");
         using var templateReader = new StreamReader(templateStream);
         string template = await templateReader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
-        await File.WriteAllTextAsync(
-                output,
-                template.Replace(
-                    "__PAYLOAD__",
-                    payload
-                        .ToJsonString(PayloadOptions)
-                        .Replace("<", "\\u003c", StringComparison.Ordinal)
-                        .Replace(">", "\\u003e", StringComparison.Ordinal),
-                    StringComparison.Ordinal
-                ),
-                new UTF8Encoding(false),
-                cancellationToken
-            )
-            .ConfigureAwait(false);
+        string[] parts = template.Split("__PAYLOAD__", 2, StringSplitOptions.None);
+        string temporary = Path.Combine(work, Path.GetRandomFileName());
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
+        try
+        {
+            await using (stream.ConfigureAwait(false))
+            {
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(parts[0]), cancellationToken).ConfigureAwait(false);
+                await JsonSerializer
+                    .SerializeAsync(stream, payload, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(parts[1]), cancellationToken).ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(temporary, output, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
         long bytes = new FileInfo(output).Length;
         Console.WriteLine(FormattableString.Invariant($"  {output}  {bytes / 1e6:F1} MB"));
         if (bytes > 15_000_000)
@@ -222,9 +240,6 @@ public static class FidelityCommands
         }
         PdfPair.ValidateId(fields[2]);
     }
-
-    private static string DataUri(string path) =>
-        "data:image/jpeg;base64," + Convert.ToBase64String(File.ReadAllBytes(path));
 
     private static int Integer(string value) => int.Parse(value, CultureInfo.InvariantCulture);
 

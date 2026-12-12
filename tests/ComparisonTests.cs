@@ -163,6 +163,22 @@ public sealed class ComparisonTests : IDisposable
     }
 
     [Fact]
+    public async Task FailedRebuildPreservesExistingReport()
+    {
+        string input = Path.Combine(root, "first.pdf");
+        await File.WriteAllBytesAsync(input, Draw());
+        string output = Path.Combine(root, "report");
+        await FidelityReport.CreateAsync([new PdfPair("pair", input, input)], output);
+        string html = Path.Combine(output, "fidelity.html");
+        byte[] before = await File.ReadAllBytesAsync(html);
+        var files = Directory.GetFiles(output).Order().ToArray();
+        File.Move(Path.Combine(output, "web", "pair-page1-ref.jpg"), Path.Combine(root, "missing.jpg"));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => FidelityReport.RebuildAsync(output));
+        Assert.Equal(before, await File.ReadAllBytesAsync(html));
+        Assert.Equal(files, Directory.GetFiles(output).Order());
+    }
+
+    [Fact]
     public async Task BatchProducesPortableReportsAndRejectsStaleOutput()
     {
         string file = Path.Combine(root, "pairs.json");
