@@ -79,7 +79,7 @@ The optional [findings format](skills/pdf-fidelity/SKILL.md) supports review not
 ## Use the .NET library
 
 ```sh
-dotnet add package Narity.PdfFidelity --version 0.1.0
+dotnet add package Narity.PdfFidelity --version 0.2.0
 ```
 
 ```csharp

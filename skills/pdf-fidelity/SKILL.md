@@ -6,7 +6,7 @@ description: Compare a reference PDF with a candidate PDF or a batch of PDF pair
 # Compare PDF fidelity
 
 Use the .NET 10 SDK. On Debian and Ubuntu the rasterizer also needs `libfontconfig1`.
-Set `SKILL` to the directory containing this file. The adjacent launcher restores Narity.PdfFidelity 0.1.0 from NuGet.org.
+Set `SKILL` to the directory containing this file. The adjacent launcher restores Narity.PdfFidelity 0.2.0 from NuGet.org.
 It processes the input files locally. Keep originals and generated content private unless the user approves sharing.
 
 ## Compare
