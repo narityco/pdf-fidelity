@@ -19,6 +19,7 @@ public static class FidelityReport
             throw new IOException("Use an empty output directory to avoid mixing comparisons.");
         }
 
+        string previews = Directory.CreateDirectory(Path.Combine(output, "web")).FullName;
         var rows = new List<string>();
         foreach (PdfPair pair in pairs)
         {
@@ -31,14 +32,15 @@ public static class FidelityReport
                     Path.Combine(output, "diff-" + pair.Id),
                     150,
                     null,
-                    cancellationToken
+                    cancellationToken,
+                    Path.Combine(previews, pair.Id)
                 )
                 .ConfigureAwait(false);
             rows.Add(metric);
         }
 
         PdfTextCommands.WriteBatch(pairs, Path.Combine(output, "diagnostics"), cancellationToken);
-        ImageCommands.CreateImages(output, pairs.Select(pair => pair.Id), cancellationToken);
+        ImageCommands.PrintSummary(previews, corpus: false);
         await File.WriteAllTextAsync(
                 Path.Combine(output, "pairs.json"),
                 JsonSerializer.Serialize(

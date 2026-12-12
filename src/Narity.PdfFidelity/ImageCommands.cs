@@ -18,6 +18,11 @@ public static class ImageCommands
     {
         using SKBitmap input = SKBitmap.Decode(source)
             ?? throw new InvalidDataException("Cannot decode the source image.");
+        ResizeJpeg(input, destination, width, quality);
+    }
+
+    private static void ResizeJpeg(SKBitmap input, string destination, int width, int quality)
+    {
         int height = checked((int)((long)input.Height * width / input.Width));
         using SKBitmap resized = ResizeBitmap(input, width, height, opaque: true);
         Save(resized, destination, SKEncodedImageFormat.Jpeg, quality);
@@ -28,7 +33,6 @@ public static class ImageCommands
     public static void CreateImages(string work, IEnumerable<string>? ids, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        long total = 0;
         string target = Path.Combine(work, ids is null ? "corpusweb" : "web");
         Directory.CreateDirectory(target);
         if (ids is null)
@@ -53,7 +57,6 @@ public static class ImageCommands
 
                     string output = Path.Combine(target, fields[2] + view.Suffix + ".jpg");
                     ResizeJpeg(source, output, 560, 45);
-                    total += new FileInfo(output).Length;
                 }
             }
         }
@@ -74,30 +77,44 @@ public static class ImageCommands
                         string page = Path.GetFileName(source).Split('-')[0];
                         string output = Path.Combine(target, id + "-" + page + view.Suffix + ".jpg");
                         ResizeJpeg(source, output, 1000, 70);
-                        total += new FileInfo(output).Length;
                     }
                 }
             }
         }
+        PrintSummary(target, ids is null);
+    }
+
+    internal static void PrintSummary(string target, bool corpus)
+    {
+        var images = new DirectoryInfo(target).GetFiles("*.jpg");
+        long total = images.Sum(image => image.Length);
         Console.WriteLine(
-            FormattableString.Invariant(
-                $"  {Directory.GetFiles(target, "*.jpg").Length}{(ids is null ? " corpus" : "")} images, {total / 1e6:F1} MB"
-            )
+            FormattableString.Invariant($"  {images.Length}{(corpus ? " corpus" : "")} images, {total / 1e6:F1} MB")
         );
     }
 
-    [SuppressMessage(
-        "Interoperability",
-        "CA1416",
-        Justification = "The runtime guard limits PDFtoImage calls to supported macOS, Linux, and Windows hosts."
-    )]
-    public static async Task OverlayAsync(
+    public static Task OverlayAsync(
         string reference,
         string candidate,
         string output,
         int dpi,
         int? pages,
         CancellationToken cancellationToken
+    ) => OverlayAsync(reference, candidate, output, dpi, pages, cancellationToken, null);
+
+    [SuppressMessage(
+        "Interoperability",
+        "CA1416",
+        Justification = "The runtime guard limits PDFtoImage calls to supported macOS, Linux, and Windows hosts."
+    )]
+    internal static async Task OverlayAsync(
+        string reference,
+        string candidate,
+        string output,
+        int dpi,
+        int? pages,
+        CancellationToken cancellationToken,
+        string? previewPrefix
     )
     {
         if (dpi <= 0 || pages is <= 0)
@@ -159,7 +176,7 @@ public static class ImageCommands
                         throw new InvalidDataException("Missing candidate PDF page.");
                     }
                     using SKBitmap b = candidates.Current;
-                    WriteOverlayPage(a, b, output, index, cancellationToken);
+                    WriteOverlayPage(a, b, output, index, cancellationToken, previewPrefix);
                 }
             }
         }
@@ -171,11 +188,14 @@ public static class ImageCommands
         SKBitmap b,
         string output,
         int index,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string? previewPrefix
     )
     {
-        int aWidth = a.Width, aHeight = a.Height;
-        int bWidth = b.Width, bHeight = b.Height;
+        int aWidth = a.Width,
+            aHeight = a.Height;
+        int bWidth = b.Width,
+            bHeight = b.Height;
         int width = Math.Max(aWidth, bWidth),
             height = Math.Max(aHeight, bHeight);
         SKColor[] aa = a.Pixels,
@@ -202,27 +222,23 @@ public static class ImageCommands
             }
         }
 
-        foreach (
-            var plate in new[]
-            {
-                (Pixels: black, Name: "a-reference-black"),
-                (Pixels: blue, Name: "b-candidate-blue"),
-                (Pixels: overlay, Name: "c-overlay"),
-            }
-        )
+        string page = "page" + (index + 1).ToString(CultureInfo.InvariantCulture);
+        foreach (var (name, suffix) in Views)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            SavePlate(
-                width,
-                height,
-                plate.Pixels,
-                Path.Combine(
-                    output,
-                    "page" + (index + 1).ToString(CultureInfo.InvariantCulture) + "-" + plate.Name + ".png"
-                ),
-                SKEncodedImageFormat.Png,
-                100
-            );
+            using var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
+            bitmap.Pixels = name switch
+            {
+                "a-reference-black" => black,
+                "b-candidate-blue" => blue,
+                _ => overlay,
+            };
+            Save(bitmap, Path.Combine(output, page + "-" + name + ".png"), SKEncodedImageFormat.Png, 100);
+            if (previewPrefix is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ResizeJpeg(bitmap, previewPrefix + "-" + page + suffix + ".jpg", 1000, 70);
+            }
         }
         Console.WriteLine(
             FormattableString.Invariant($"page {index + 1}: {width}x{height} -> page{index + 1}-c-overlay.png")
@@ -255,20 +271,6 @@ public static class ImageCommands
             destination.Dispose();
             throw;
         }
-    }
-
-    private static void SavePlate(
-        int width,
-        int height,
-        SKColor[] pixels,
-        string path,
-        SKEncodedImageFormat format,
-        int quality
-    )
-    {
-        using var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
-        bitmap.Pixels = pixels;
-        Save(bitmap, path, format, quality);
     }
 
     private static int Gray(SKColor value) =>

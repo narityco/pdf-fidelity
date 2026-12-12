@@ -49,7 +49,8 @@ public sealed class ComparisonTests : IDisposable
     {
         var random = new Random(171);
         PdfComparison.Word[] Words() =>
-            Enumerable.Range(0, random.Next(20))
+            Enumerable
+                .Range(0, random.Next(20))
                 .Select(i => new PdfComparison.Word("abc"[random.Next(3)].ToString(), i, 0))
                 .ToArray();
 
@@ -62,9 +63,10 @@ public sealed class ComparisonTests : IDisposable
             {
                 for (int j = 1; j <= b.Length; j++)
                 {
-                    table[i, j] = a[i - 1].Text == b[j - 1].Text
-                        ? table[i - 1, j - 1] + 1
-                        : Math.Max(table[i, j - 1], table[i - 1, j]);
+                    table[i, j] =
+                        a[i - 1].Text == b[j - 1].Text
+                            ? table[i - 1, j - 1] + 1
+                            : Math.Max(table[i, j - 1], table[i - 1, j]);
                 }
             }
             Assert.Equal(table[a.Length, b.Length], PdfComparison.CommonSubsequenceLength(a, b));
@@ -139,6 +141,25 @@ public sealed class ComparisonTests : IDisposable
         Assert.True(comparison.Text < 100);
         Assert.Equal(100, comparison.Ink);
         Assert.Equal(100, PdfComparison.Compare(Draw(31), Draw(31, "changed", change: 31)).Text);
+    }
+
+    [Fact]
+    public async Task DirectReportPreviewsMatchDecodedPngPreviews()
+    {
+        string a = Path.Combine(root, "first.pdf");
+        string b = Path.Combine(root, "second.pdf");
+        await File.WriteAllBytesAsync(a, Draw(2));
+        await File.WriteAllBytesAsync(b, Draw(2, x: 25));
+        string output = Path.Combine(root, "report");
+        await FidelityReport.CreateAsync([new PdfPair("pair", a, b)], output);
+        var images = Directory.GetFiles(Path.Combine(output, "web"), "*.jpg");
+        Assert.Equal(6, images.Length);
+        var previews = images.ToDictionary(path => path, File.ReadAllBytes);
+        ImageCommands.CreateImages(output, ["pair"]);
+        foreach (var (path, preview) in previews)
+        {
+            Assert.Equal(preview, await File.ReadAllBytesAsync(path));
+        }
     }
 
     [Fact]
