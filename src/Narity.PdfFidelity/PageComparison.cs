@@ -3,6 +3,7 @@ using System.Globalization;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using SkiaSharp;
+using TextDocument = UglyToad.PdfPig.PdfDocument;
 
 namespace Narity.PdfFidelity;
 
@@ -37,23 +38,41 @@ public static class PageComparison
 {
     public sealed record PagePdf(byte[] Bytes, double Width, double Height);
 
+    private sealed record PageData(double Width, double Height, PdfComparison.Gray Raster, List<PdfComparison.Word> Words);
+
     private sealed record PageImages(
         string? Reference,
         string? Candidate,
-        string? Overlay,
-        PdfComparison.Gray? ReferenceRaster,
-        PdfComparison.Gray? CandidateRaster
+        string? Overlay
     );
 
     public static IReadOnlyList<PagePdf> Split(byte[] pdf)
     {
-        using var stream = new MemoryStream(PdfInput.MediaBox(pdf, null));
+        pdf = PdfInput.MediaBox(pdf, null);
+        using var stream = new MemoryStream(pdf);
         using PdfDocument source = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
         var pages = new List<PagePdf>();
-        foreach (PdfPage page in source.Pages)
+        var catalog = source.Internals.Catalog.Elements;
+        bool keepCatalog = catalog.ContainsKey("/OCProperties") || catalog.ContainsKey("/AcroForm");
+        for (int index = 0; index < source.PageCount; index++)
         {
-            using var single = new PdfDocument();
-            single.AddPage(page);
+            PdfPage page = source.Pages[index];
+            using var original = keepCatalog ? new MemoryStream(pdf) : null;
+            using var single = original is null ? new PdfDocument() : PdfReader.Open(original, PdfDocumentOpenMode.Modify);
+            if (keepCatalog)
+            {
+                for (int i = single.PageCount - 1; i >= 0; i--)
+                {
+                    if (i != index)
+                    {
+                        single.Pages.RemoveAt(i);
+                    }
+                }
+            }
+            else
+            {
+                single.AddPage(page);
+            }
             using var output = new MemoryStream();
             single.Save(output, closeStream: false);
             bool quarterTurn = Math.Abs(page.Rotate % 180) == 90;
@@ -68,11 +87,46 @@ public static class PageComparison
         return pages;
     }
 
-    [SuppressMessage(
-        "Design",
-        "CA1031",
-        Justification = "Every page must retain a result, including pages that a PDF library cannot process."
-    )]
+    /// <summary>Compare pages by index without removing layers or form data from the source PDFs.</summary>
+    public static DocumentResult CompareDocuments(
+        byte[] reference,
+        byte[] candidate,
+        string artifacts,
+        string prefix,
+        bool strict,
+        CancellationToken cancellationToken = default
+    )
+    {
+        reference = PdfInput.MediaBox(reference, null, cancellationToken);
+        candidate = PdfInput.MediaBox(candidate, null, cancellationToken);
+        using var first = TextDocument.Open(reference);
+        using var second = TextDocument.Open(candidate);
+        return Compare(
+            first.NumberOfPages,
+            second.NumberOfPages,
+            index => ReadPage(first, reference, index),
+            index => ReadPage(second, candidate, index),
+            artifacts,
+            prefix,
+            strict,
+            cancellationToken
+        );
+    }
+
+    private static PageData ReadPage(TextDocument document, byte[] pdf, int index)
+    {
+        var page = document.GetPage(index + 1);
+        var words = PdfInspection.PageWords(page).ConvertAll(w => new PdfComparison.Word(w.Text, w.XMin, w.YMin));
+        return new PageData(page.Width, page.Height, PdfInspection.RenderPage(pdf, index), words);
+    }
+
+    private static PageData ReadPage(PagePdf page)
+    {
+        byte[] bytes = PdfInput.MediaBox(page.Bytes, 1);
+        using var document = TextDocument.Open(bytes);
+        return ReadPage(document, bytes, 0) with { Width = page.Width, Height = page.Height };
+    }
+
     public static DocumentResult ComparePages(
         IReadOnlyList<PagePdf> reference,
         IReadOnlyList<PagePdf> candidate,
@@ -80,6 +134,31 @@ public static class PageComparison
         string prefix,
         bool strict,
         CancellationToken cancellationToken = default
+    ) => Compare(
+        reference.Count,
+        candidate.Count,
+        index => ReadPage(reference[index]),
+        index => ReadPage(candidate[index]),
+        artifacts,
+        prefix,
+        strict,
+        cancellationToken
+    );
+
+    [SuppressMessage(
+        "Design",
+        "CA1031",
+        Justification = "Every page must retain a result, including pages that a PDF library cannot process."
+    )]
+    private static DocumentResult Compare(
+        int referenceCount,
+        int candidateCount,
+        Func<int, PageData> reference,
+        Func<int, PageData> candidate,
+        string artifacts,
+        string prefix,
+        bool strict,
+        CancellationToken cancellationToken
     )
     {
         foreach (string part in prefix.Split('/'))
@@ -95,13 +174,15 @@ public static class PageComparison
         var wordDistances = new List<double>();
         PdfComparison.InkCounts totalInk = default;
         int measured = 0;
-        for (int index = 0; index < Math.Max(reference.Count, candidate.Count); index++)
+        for (int index = 0; index < Math.Max(referenceCount, candidateCount); index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            PagePdf? first = index < reference.Count ? reference[index] : null;
-            PagePdf? second = index < candidate.Count ? candidate[index] : null;
+            PageData? first = null;
+            PageData? second = null;
             try
             {
+                first = index < referenceCount ? reference(index) : null;
+                second = index < candidateCount ? candidate(index) : null;
                 string pagePrefix = prefix + "/page" + (index + 1).ToString(CultureInfo.InvariantCulture);
                 PageImages images = Images(artifacts, pagePrefix, first, second);
                 if (first is null || second is null)
@@ -125,12 +206,12 @@ public static class PageComparison
                     continue;
                 }
 
-                List<PdfComparison.Word> firstWords = PdfComparison.LineWords(first.Bytes, 1)[0];
-                List<PdfComparison.Word> secondWords = PdfComparison.LineWords(second.Bytes, 1)[0];
+                List<PdfComparison.Word> firstWords = first.Words;
+                List<PdfComparison.Word> secondWords = second.Words;
                 int matched = PdfComparison.CommonSubsequenceLength(firstWords, secondWords);
                 int total = Math.Max(firstWords.Count, secondWords.Count);
                 var distances = PdfComparison.UniqueWordDistances(firstWords, secondWords).ToList();
-                var ink = PdfComparison.MeasureInk(images.ReferenceRaster!, images.CandidateRaster!);
+                var ink = PdfComparison.MeasureInk(first.Raster, second.Raster);
                 var comparison = new Comparison(
                     1,
                     1,
@@ -195,8 +276,8 @@ public static class PageComparison
         return new(
             identical ? "passed" : "failed",
             identical ? null : "page-differences",
-            reference.Count,
-            candidate.Count,
+            referenceCount,
+            candidateCount,
             pages,
             measured == 0 ? null
                 : totalWords == 0 ? 100
@@ -206,10 +287,10 @@ public static class PageComparison
         );
     }
 
-    private static PageImages Images(string artifacts, string prefix, PagePdf? reference, PagePdf? candidate)
+    private static PageImages Images(string artifacts, string prefix, PageData? reference, PageData? candidate)
     {
-        PdfComparison.Gray? first = reference is null ? null : PdfInspection.Rasterize(reference.Bytes, 1)[0];
-        PdfComparison.Gray? second = candidate is null ? null : PdfInspection.Rasterize(candidate.Bytes, 1)[0];
+        PdfComparison.Gray? first = reference?.Raster;
+        PdfComparison.Gray? second = candidate?.Raster;
         string? firstPath = first is null ? null : prefix + "-a-reference-black.png";
         string? secondPath = second is null ? null : prefix + "-b-candidate-blue.png";
         string? overlayPath = first is null || second is null ? null : prefix + "-c-overlay.png";
@@ -243,7 +324,7 @@ public static class PageComparison
                 return new SKColor(red, red, (byte)Math.Round((value * (1 - alpha)) + (255 * alpha)));
             });
         }
-        return new(firstPath, secondPath, overlayPath, first, second);
+        return new(firstPath, secondPath, overlayPath);
     }
 
     [SuppressMessage(

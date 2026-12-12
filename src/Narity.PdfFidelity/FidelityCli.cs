@@ -58,9 +58,9 @@ public static class FidelityCli
                     {
                         throw new IOException("Use an empty output directory to avoid mixing comparisons.");
                     }
-                    var resultByPage = PageComparison.ComparePages(
-                        PageComparison.Split(File.ReadAllBytes(reference)),
-                        PageComparison.Split(File.ReadAllBytes(candidate)),
+                    var resultByPage = PageComparison.CompareDocuments(
+                        await File.ReadAllBytesAsync(reference, token),
+                        await File.ReadAllBytesAsync(candidate, token),
                         output,
                         "images",
                         flags.Length == 0,

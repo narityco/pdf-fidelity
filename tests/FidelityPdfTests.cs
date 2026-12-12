@@ -466,6 +466,10 @@ public sealed class FidelityPdfTests : IDisposable
         Assert.Equal(100, black.Width);
         Assert.Equal(100, black.Height);
         Assert.Equal(new SKColor(76, 76, 76), black.GetPixel(25, 75));
+        byte[] bytes = File.ReadAllBytes(input);
+        var result = PageComparison.CompareDocuments(bytes, bytes, _root, "widgets", true);
+        using var widget = SKBitmap.Decode(Path.Combine(_root, result.Pages[0].ReferenceImage!));
+        Assert.Equal(new SKColor(76, 76, 76), widget.GetPixel(25, 75));
     }
 
     [Theory]
@@ -486,6 +490,46 @@ public sealed class FidelityPdfTests : IDisposable
         Assert.Equal(200, black.Width);
         Assert.Equal(100, black.Height);
         Assert.Equal(SKColors.White, black.GetPixel(65, 65));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HiddenLayerStaysHiddenInPageComparisons(bool cropped)
+    {
+        string hidden = LayerPdf("hidden", cropped);
+        string blank = RawPdf("blank", [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R >>",
+            "<< /Length 0 >>\nstream\nendstream",
+        ]);
+        string output = Path.Combine(_root, "pages");
+        Assert.Equal(0, await FidelityCli.RunAsync(["pages", hidden, blank, output]));
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "pages.json")));
+        Assert.Equal("passed", json.RootElement.GetProperty("status").GetString());
+        var split = PageComparison.Split(File.ReadAllBytes(hidden));
+        var empty = PageComparison.Split(File.ReadAllBytes(blank));
+        Assert.Equal("passed", PageComparison.ComparePages(split, empty, _root, "split", true).Status);
+    }
+
+    [Fact]
+    public async Task PagesContinueAfterInvalidMiddlePage()
+    {
+        string input = RawPdf("invalid-rotation", [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 200 100] /Resources << >> >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /Rotate 45 >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+        ]);
+        string output = Path.Combine(_root, "results");
+        Assert.Equal(1, await FidelityCli.RunAsync(["pages", input, input, output]));
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "pages.json")));
+        var pages = json.RootElement.GetProperty("pages");
+        Assert.Equal("passed", pages[0].GetProperty("status").GetString());
+        Assert.StartsWith("comparison-error:", pages[1].GetProperty("status").GetString());
+        Assert.Equal("passed", pages[2].GetProperty("status").GetString());
     }
 
     private string LayerPdf(string name, bool cropped)

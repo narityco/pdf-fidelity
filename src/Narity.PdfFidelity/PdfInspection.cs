@@ -48,17 +48,15 @@ public static class PdfInspection
         var pages = new List<List<Word>>();
         for (int number = 1; number <= last; number++)
         {
-            Page page = document.GetPage(number);
-            pages.Add(
-                OrderByLine([
-                    .. page.GetWords(WordExtractor)
-                        .Where(word => !string.IsNullOrWhiteSpace(word.Text))
-                        .Select(word => (page.Height - word.Letters[0].StartBaseLine.Y, ToWord(page, word))),
-                ])
-            );
+            pages.Add(PageWords(document.GetPage(number)));
         }
         return pages;
     }
+
+    internal static List<Word> PageWords(Page page) =>
+        OrderByLine(page.GetWords(WordExtractor)
+            .Where(word => !string.IsNullOrWhiteSpace(word.Text))
+            .Select(word => (page.Height - word.Letters[0].StartBaseLine.Y, ToWord(page, word))));
 
     /// <summary>Orders words by line. A line starts at the highest unassigned word and takes every word within
     /// <see cref="LineTolerance"/> of that first word's baseline. Each line then reads from left to right.</summary>
@@ -100,30 +98,35 @@ public static class PdfInspection
     public static List<PdfComparison.Gray> Rasterize(byte[] pdf, int pages) =>
         Render(PdfInput.MediaBox(pdf, pages), pages);
 
+    internal static List<PdfComparison.Gray> Render(byte[] pdf, int pages)
+    {
+        var result = new List<PdfComparison.Gray>();
+        for (int page = 0; page < pages; page++)
+        {
+            result.Add(RenderPage(pdf, page));
+        }
+        return result;
+    }
+
     [SuppressMessage(
         "Interoperability",
         "CA1416",
         Justification = "The runtime guard limits PDFtoImage calls to supported macOS, Linux, and Windows hosts."
     )]
-    internal static List<PdfComparison.Gray> Render(byte[] pdf, int pages)
+    internal static PdfComparison.Gray RenderPage(byte[] pdf, int page)
     {
         using var stream = new MemoryStream(pdf);
-        var result = new List<PdfComparison.Gray>();
-        for (int page = 0; page < pages; page++)
-        {
-            using var bitmap =
-                OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() || OperatingSystem.IsWindows()
-                    ? Conversion.ToImage(stream, page: page, leaveOpen: true, options: new RenderOptions(Dpi: 72, WithAnnotations: true, WithFormFill: true))
-                    : throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
-            byte[] pixels =
-            [
-                .. bitmap.Pixels.Select(color =>
-                    (byte)Math.Round(0.299 * color.Red + 0.587 * color.Green + 0.114 * color.Blue)
-                ),
-            ];
-            result.Add(new PdfComparison.Gray(bitmap.Width, bitmap.Height, pixels));
-        }
-        return result;
+        using var bitmap =
+            OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() || OperatingSystem.IsWindows()
+                ? Conversion.ToImage(stream, page: page, options: new RenderOptions(Dpi: 72, WithAnnotations: true, WithFormFill: true))
+                : throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
+        byte[] pixels =
+        [
+            .. bitmap.Pixels.Select(color =>
+                (byte)Math.Round(0.299 * color.Red + 0.587 * color.Green + 0.114 * color.Blue)
+            ),
+        ];
+        return new PdfComparison.Gray(bitmap.Width, bitmap.Height, pixels);
     }
 
     private static readonly UnsupervisedReadingOrderDetector ReadingOrder = new(
