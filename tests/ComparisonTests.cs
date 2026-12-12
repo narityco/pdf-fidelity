@@ -29,6 +29,22 @@ public sealed class ComparisonTests : IDisposable
     }
 
     [Fact]
+    public async Task CancellationPrecedesInputAndOutput()
+    {
+        var token = new CancellationToken(true);
+        var pair = new PdfPair("pair", "absent1.pdf", "absent2.pdf");
+        Assert.Throws<OperationCanceledException>(() => pair.Compare(token));
+        Assert.Throws<OperationCanceledException>(() => PdfComparison.Compare([], [], token));
+        Assert.Throws<OperationCanceledException>(() => PageComparison.Split([], token));
+        Assert.Throws<OperationCanceledException>(() =>
+            PageComparison.CompareDocuments([], [], root, "check", true, token)
+        );
+        Assert.Throws<OperationCanceledException>(() => ImageCommands.CreateImages(root, ["pair"], token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => FidelityReport.CreateAsync([pair], root, token));
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+    }
+
+    [Fact]
     public void ScoresSharedPagesAndKeepsBothPageCounts()
     {
         Assert.Equal(new Comparison(1, 2, 100, 0, 100), PdfComparison.Compare(Draw(), Draw(2)));
@@ -56,6 +72,23 @@ public sealed class ComparisonTests : IDisposable
     {
         byte[] blank = Draw(word: "");
         Assert.Equal(new Comparison(1, 1, 100, null, 100), PdfComparison.Compare(blank, blank));
+    }
+
+    [Fact]
+    public void RelaxedModeDistinguishesUnmeasuredTextFromAgreement()
+    {
+        using var pdf = new PdfDocumentBuilder();
+        pdf.AddPage(200, 100).DrawRectangle(new PdfPoint(20, 40), 10, 10, lineWidth: 0, fill: true);
+        byte[] marked = pdf.Build();
+        byte[] blank = Draw(word: "");
+        var relaxed = PageComparison.CompareDocuments(marked, blank, root, "relaxed", false);
+        var page = Assert.Single(relaxed.Pages);
+        Assert.False(page.TextMeasurable);
+        Assert.Equal(0, page.Ink);
+        Assert.Equal("passed", page.Status);
+        Assert.Equal("failed", PageComparison.CompareDocuments(marked, blank, root, "strict", true).Status);
+        var text = PageComparison.CompareDocuments(Draw(), Draw(), root, "text", false);
+        Assert.True(text.Pages[0].TextMeasurable);
     }
 
     [Fact]
@@ -123,6 +156,7 @@ public sealed class ComparisonTests : IDisposable
         Assert.Equal("different", result.Pages[30].Status);
         Assert.Equal("missing-candidate-page", result.Pages[31].Status);
         Assert.Null(result.Pages[31].OverlayImage);
+        Assert.Null(result.Pages[31].TextMeasurable);
         Assert.True(File.Exists(Path.Combine(root, result.Pages[31].ReferenceImage!)));
         Assert.True(result.Text < 100);
         Assert.True(result.Ink < 100);

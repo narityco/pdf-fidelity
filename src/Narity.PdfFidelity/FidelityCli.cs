@@ -49,7 +49,7 @@ public static class FidelityCli
             switch (args)
             {
                 case ["score", var reference, var candidate]:
-                    Comparison result = new PdfPair("pair", reference, candidate).Compare();
+                    Comparison result = new PdfPair("pair", reference, candidate).Compare(token);
                     Console.WriteLine(JsonSerializer.Serialize(result, JsonSerializerOptions.Web));
                     break;
                 case ["pages", var reference, var candidate, var output, .. var flags] when flags is [] or ["--relaxed"]:
@@ -58,9 +58,9 @@ public static class FidelityCli
                     {
                         throw new IOException("Use an empty output directory to avoid mixing comparisons.");
                     }
-                    var resultByPage = PageComparison.ComparePages(
-                        PageComparison.Split(File.ReadAllBytes(reference)),
-                        PageComparison.Split(File.ReadAllBytes(candidate)),
+                    var resultByPage = PageComparison.CompareDocuments(
+                        await File.ReadAllBytesAsync(reference, token),
+                        await File.ReadAllBytesAsync(candidate, token),
                         output,
                         "images",
                         flags.Length == 0,

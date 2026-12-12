@@ -137,6 +137,52 @@ public sealed class FidelityPdfTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, 0, 0)]
+    [InlineData(true, 25, 0)]
+    [InlineData(false, 25, 90)]
+    [InlineData(true, 0, 270)]
+    public async Task ScoresAndPagesUseMediaBox(bool inherited, int origin, int rotation)
+    {
+        string a = CroppedPdf("cropped", true, inherited, origin, origin, rotation);
+        string b = CroppedPdf("full", false, inherited, origin, origin, rotation);
+        byte[] first = await File.ReadAllBytesAsync(a);
+        byte[] second = await File.ReadAllBytesAsync(b);
+        Assert.Equal(new Comparison(1, 1, 100, 0, 100), PdfComparison.Compare(first, second));
+        string output = Path.Combine(_root, "pages");
+        Assert.Equal(0, await FidelityCli.RunAsync(["pages", a, b, output]));
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "pages.json")));
+        var result = json.RootElement.GetProperty("pages")[0];
+        Assert.Equal("passed", result.GetProperty("status").GetString());
+        using var image = SKBitmap.Decode(Path.Combine(output, result.GetProperty("referenceImage").GetString()!));
+        Assert.Equal(rotation == 0 ? 200 : 100, image.Width);
+        Assert.Equal(rotation == 0 ? 100 : 200, image.Height);
+        Assert.Equal(first, await File.ReadAllBytesAsync(a));
+    }
+
+    [Fact]
+    public void StrictModeDetectsInkOutsideTheCropBox()
+    {
+        byte[] Input(string name, string marks) =>
+            File.ReadAllBytes(
+                RawPdf(
+                    name,
+                    [
+                        "<< /Type /Catalog /Pages 2 0 R >>",
+                        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /CropBox [50 20 150 80] /Resources << >> /Contents 4 0 R >>",
+                        FormattableString.Invariant($"<< /Length {marks.Length + 1} >>\nstream\n{marks}\nendstream"),
+                    ]
+                )
+            );
+        var marked = Input("mark", "10 10 10 10 re f");
+        var blank = Input("blank", "");
+        Assert.Equal(0, PdfComparison.Compare(marked, blank).Ink);
+        var page = Assert.Single(PageComparison.CompareDocuments(marked, blank, _root, "outside", true).Pages);
+        Assert.Equal("different", page.Status);
+        Assert.Equal(0, page.Ink);
+    }
+
+    [Theory]
     [InlineData(0, null)]
     [InlineData(-1, null)]
     [InlineData(72, 0)]
@@ -155,6 +201,22 @@ public sealed class FidelityPdfTests : IDisposable
         );
 
         Assert.False(Directory.Exists(output));
+    }
+
+    [Fact]
+    public async Task OverlayRejectsExistingOutputWithoutReplacingFiles()
+    {
+        string output = Path.Combine(_root, "reuse");
+        string input = Pdf("three", 3);
+        await ImageCommands.OverlayAsync(input, input, output, 72, null, default);
+        var original = Directory.GetFiles(output).ToDictionary(path => path, File.ReadAllBytes);
+        Assert.Equal(9, original.Count);
+        await Assert.ThrowsAsync<IOException>(() => ImageCommands.OverlayAsync(input, input, output, 144, 1, default));
+        Assert.Equal(original.Count, Directory.GetFiles(output).Length);
+        foreach (var (path, bytes) in original)
+        {
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+        }
     }
 
     [Fact]
@@ -228,6 +290,39 @@ public sealed class FidelityPdfTests : IDisposable
         Assert.Equal(yMax, word.YMax, precision: 3);
         Assert.InRange(word.XMin, 0, word.XMax);
         Assert.InRange(word.YMin, 0, word.YMax);
+        var bounds = Assert.Single(PdfInspection.LineWords(File.ReadAllBytes(input), 1)[0]);
+        Assert.Equal(new PdfInspection.Word(word.Text, word.XMin, word.YMin, word.XMax, word.YMax), bounds);
+    }
+
+    [Theory]
+    [InlineData(0, "1 0.2 0.1 1")]
+    [InlineData(90, "1 0 0 1")]
+    [InlineData(180, "1 0 0 1")]
+    [InlineData(270, "1 0 0 1")]
+    public void RotatedAndSkewedWordsRetainPointDrift(int rotation, string matrix)
+    {
+        byte[] Input(string name, string location)
+        {
+            string content = $"BT /F1 12 Tf {matrix} {location} Tm (anchor) Tj ET\n";
+            return File.ReadAllBytes(
+                RawPdf(
+                    name,
+                    [
+                        "<< /Type /Catalog /Pages 2 0 R >>",
+                        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                        FormattableString.Invariant(
+                            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate {rotation} /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+                        ),
+                        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                        FormattableString.Invariant($"<< /Length {content.Length} >>\nstream\n{content}endstream"),
+                    ]
+                )
+            );
+        }
+        byte[] first = Input("first", "60 60");
+        var bounds = Assert.Single(PdfInspection.LineWords(first, 1)[0]);
+        Assert.True(bounds.XMin < bounds.XMax && bounds.YMin < bounds.YMax);
+        Assert.Equal(5, PdfComparison.Compare(first, Input("second", "63 64")).Drift!.Value, 4);
     }
 
     [Theory]
@@ -362,6 +457,40 @@ public sealed class FidelityPdfTests : IDisposable
     }
 
     [Theory]
+    [InlineData(0, 2)]
+    [InlineData(90, 2)]
+    [InlineData(270, 1.5)]
+    public async Task MeasurementsRejectUnsupportedPhysicalScale(int rotation, double unit)
+    {
+        string Input(double scale) =>
+            RawPdf(
+                "unit-" + scale.ToString(CultureInfo.InvariantCulture),
+                [
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    FormattableString.Invariant(
+                        $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate {rotation} /UserUnit {scale} /Resources << >> >>"
+                    ),
+                ]
+            );
+
+        string normal = Input(1);
+        string scaled = Input(unit);
+        var a = File.ReadAllBytes(normal);
+        var b = File.ReadAllBytes(scaled);
+        Assert.Equal("passed", PageComparison.CompareDocuments(a, a, _root, "normal", true).Status);
+        Assert.Throws<NotSupportedException>(() => PdfComparison.Compare(a, b));
+        Assert.Throws<NotSupportedException>(() => PageComparison.Split(b));
+        Assert.Throws<NotSupportedException>(() => PdfTextCommands.Read(scaled, 1, default));
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            ImageCommands.OverlayAsync(normal, scaled, Path.Combine(_root, "scaled"), 72, null, default)
+        );
+        string output = Path.Combine(_root, "pages");
+        Assert.Equal(1, await FidelityCli.RunAsync(["pages", normal, scaled, output]));
+        Assert.Contains("/UserUnit", await File.ReadAllTextAsync(Path.Combine(output, "pages.json")));
+    }
+
+    [Theory]
     [InlineData(2)]
     [InlineData(1.5)]
     public void Input_RestrictedCroppedPdf_PreservesNumericUserUnit(double unit)
@@ -443,6 +572,10 @@ public sealed class FidelityPdfTests : IDisposable
         Assert.Equal(100, black.Width);
         Assert.Equal(100, black.Height);
         Assert.Equal(new SKColor(76, 76, 76), black.GetPixel(25, 75));
+        byte[] bytes = File.ReadAllBytes(input);
+        var result = PageComparison.CompareDocuments(bytes, bytes, _root, "widgets", true);
+        using var widget = SKBitmap.Decode(Path.Combine(_root, result.Pages[0].ReferenceImage!));
+        Assert.Equal(new SKColor(76, 76, 76), widget.GetPixel(25, 75));
     }
 
     [Theory]
@@ -463,6 +596,87 @@ public sealed class FidelityPdfTests : IDisposable
         Assert.Equal(200, black.Width);
         Assert.Equal(100, black.Height);
         Assert.Equal(SKColors.White, black.GetPixel(65, 65));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HiddenLayerStaysHiddenInPageComparisons(bool cropped)
+    {
+        string hidden = LayerPdf("hidden", cropped);
+        string blank = RawPdf(
+            "blank",
+            [
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R >>",
+                "<< /Length 0 >>\nstream\nendstream",
+            ]
+        );
+        string output = Path.Combine(_root, "pages");
+        Assert.Equal(0, await FidelityCli.RunAsync(["pages", hidden, blank, output]));
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "pages.json")));
+        Assert.Equal("passed", json.RootElement.GetProperty("status").GetString());
+        var split = PageComparison.Split(File.ReadAllBytes(hidden));
+        var empty = PageComparison.Split(File.ReadAllBytes(blank));
+        Assert.Equal("passed", PageComparison.ComparePages(split, empty, _root, "split", true).Status);
+    }
+
+    [Fact]
+    public async Task ReportKeepsSmallDifferencesAfterRebuild()
+    {
+        string Input(string name, string extra)
+        {
+            string marks = "0 0 510 700 re f " + extra + "\n";
+            return RawPdf(
+                name,
+                [
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >>",
+                    FormattableString.Invariant($"<< /Length {marks.Length} >>\nstream\n{marks}endstream"),
+                ]
+            );
+        }
+
+        var pair = new PdfPair("mark", Input("before", ""), Input("after", "530 2 5 5 re f"));
+        double ink = pair.Compare().Ink;
+        Assert.InRange(ink, 99.99, 99.9999);
+        string output = Path.Combine(_root, "report");
+        await FidelityReport.CreateAsync([pair], output);
+        Check();
+        await FidelityReport.RebuildAsync(output);
+        Check();
+
+        void Check()
+        {
+            string html = File.ReadAllText(Path.Combine(output, "fidelity.html"));
+            string payload = html.Split("type=\"application/json\">")[1].Split("</script>")[0];
+            using var json = JsonDocument.Parse(payload);
+            Assert.Equal(ink, json.RootElement.GetProperty("samples")[0].GetProperty("ink").GetDouble());
+        }
+    }
+
+    [Fact]
+    public async Task PagesContinueAfterInvalidMiddlePage()
+    {
+        string input = RawPdf(
+            "invalid-rotation",
+            [
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 200 100] /Resources << >> >>",
+                "<< /Type /Page /Parent 2 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /Rotate 45 >>",
+                "<< /Type /Page /Parent 2 0 R >>",
+            ]
+        );
+        string output = Path.Combine(_root, "results");
+        Assert.Equal(1, await FidelityCli.RunAsync(["pages", input, input, output]));
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "pages.json")));
+        var pages = json.RootElement.GetProperty("pages");
+        Assert.Equal("passed", pages[0].GetProperty("status").GetString());
+        Assert.StartsWith("comparison-error:", pages[1].GetProperty("status").GetString());
+        Assert.Equal("passed", pages[2].GetProperty("status").GetString());
     }
 
     private string LayerPdf(string name, bool cropped)

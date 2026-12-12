@@ -277,6 +277,9 @@ footer{margin-top:46px;padding-top:18px;border-top:1px solid var(--line);
   var D = JSON.parse(document.getElementById('payload').textContent);
   var S = D.samples, P = D.plates, M = D.meta || {};
 
+  function percent(value){
+    return value < 100 && value.toFixed(1) === '100.0' ? '&gt;99.9%' : value.toFixed(1) + '%';
+  }
   function sev(text, drift, cp, rp, ink){
     if (cp !== rp || text < 60 || ink < 60) return 'bad';
     if (text < 100 || ink < 100 || (drift !== null && drift > 1)) return 'warn';
@@ -295,7 +298,7 @@ footer{margin-top:46px;padding-top:18px;border-top:1px solid var(--line);
   var measured = D.rows.filter(function(r){ return r.t !== null; }).length;
   document.getElementById('standfirst').innerHTML =
     '<b>Text agreement for ' + S.length + (S.length === 1 ? ' pair is ' : ' pairs is ')
-    + S.map(function(s){ return s.text.toFixed(1) + '%'; }).join(', ') + '</b>, with '
+    + S.map(function(s){ return percent(s.text); }).join(', ') + '</b>, with '
     + (S.every(function(s){ return s.cpages === s.rpages; })
         ? 'matching page counts' : 'a page count mismatch')
     + '.'
@@ -314,11 +317,11 @@ footer{margin-top:46px;padding-top:18px;border-top:1px solid var(--line);
       + '<span class="pill p-' + k + '">' + sevWord(k) + '</span></div>'
       + '<p class="note">' + esc([s.orient,s.note].filter(Boolean).join(' · ')) + '</p>'
       + '<div class="metrics">'
-      + '<div class="metric"><div class="k">Text</div><div class="v">' + s.text.toFixed(1) + '%</div></div>'
+      + '<div class="metric"><div class="k">Text</div><div class="v">' + percent(s.text) + '</div></div>'
       + '<div class="metric"><div class="k">Drift</div><div class="v">'
-      + (s.drift === null ? '—' : s.drift.toFixed(2) + '<span style="font-size:12px">pt</span>')
+      + (s.drift === null ? '—' : (s.drift > 0 && s.drift < 0.005 ? '&lt;0.01' : s.drift.toFixed(2)) + '<span style="font-size:12px">pt</span>')
       + '</div></div>'
-      + '<div class="metric"><div class="k">Ink</div><div class="v">' + s.ink.toFixed(1) + '%</div></div>'
+      + '<div class="metric"><div class="k">Ink</div><div class="v">' + percent(s.ink) + '</div></div>'
       + '</div>'
       + '<p class="note">Pages ' + s.cpages + '/' + s.rpages
       + ' · reference <code>' + esc(s.ref) + '</code></p>'

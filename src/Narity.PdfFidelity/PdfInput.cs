@@ -5,10 +5,41 @@ namespace Narity.PdfFidelity;
 
 public static class PdfInput
 {
-    public static Stream OpenMediaBox(string path, int? pages, CancellationToken cancellationToken)
+    public static Stream OpenMediaBox(string path, int? pages, CancellationToken cancellationToken) =>
+        (Stream?)Normalize(() => File.OpenRead(path), pages, cancellationToken) ?? File.OpenRead(path);
+
+    internal static Stream OpenForMeasurement(string path, int? pages, CancellationToken cancellationToken) =>
+        (Stream?)Normalize(() => File.OpenRead(path), pages, cancellationToken, RejectScale) ?? File.OpenRead(path);
+
+    internal static void RejectScale(int index) =>
+        throw new NotSupportedException($"Page {index + 1} has an unsupported /UserUnit. Use a PDF with /UserUnit 1.");
+
+    internal static byte[] MediaBox(
+        byte[] pdf,
+        int? pages,
+        CancellationToken cancellationToken = default,
+        Action<int>? unsupportedScale = null
+    )
+    {
+        using var normalized = Normalize(
+            () => new MemoryStream(pdf),
+            pages,
+            cancellationToken,
+            unsupportedScale ?? RejectScale
+        );
+        return normalized?.ToArray() ?? pdf;
+    }
+
+    private static MemoryStream? Normalize(
+        Func<Stream> open,
+        int? pages,
+        CancellationToken cancellationToken,
+        Action<int>? unsupportedScale = null
+    )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using (PdfDocument document = PdfReader.Open(path, PdfDocumentOpenMode.Import))
+        using var input = open();
+        using (PdfDocument document = PdfReader.Open(input, PdfDocumentOpenMode.Import))
         {
             int requested = Math.Min(document.PageCount, pages ?? document.PageCount);
             bool cropped = false;
@@ -16,16 +47,21 @@ public static class PdfInput
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 PdfPage page = document.Pages[index];
+                if (page.Elements.ContainsKey("/UserUnit") && page.Elements.GetReal("/UserUnit") != 1)
+                {
+                    unsupportedScale?.Invoke(index);
+                }
                 PdfRectangle crop = page.CropBoxReadOnly;
                 cropped |= !crop.IsZero && crop != page.MediaBox;
             }
             if (cropped)
             {
+                using var original = open();
                 PdfDocument copy;
                 bool restricted = false;
                 try
                 {
-                    copy = PdfReader.Open(path, PdfDocumentOpenMode.Modify);
+                    copy = PdfReader.Open(original, PdfDocumentOpenMode.Modify);
                 }
                 catch (PdfReaderException error)
                 {
@@ -72,6 +108,6 @@ public static class PdfInput
                 }
             }
         }
-        return File.OpenRead(path);
+        return null;
     }
 }

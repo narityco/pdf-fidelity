@@ -2,9 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
-using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
-using ComparisonInspection = Narity.PdfFidelity.PdfInspection;
 
 namespace Narity.PdfFidelity;
 
@@ -91,7 +89,7 @@ public static class PdfTextCommands
     public static IReadOnlyList<TextPage> Read(string path, int? selectedPage, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using Stream input = PdfInput.OpenMediaBox(path, selectedPage, cancellationToken);
+        using Stream input = PdfInput.OpenForMeasurement(path, selectedPage, cancellationToken);
         using PdfDocument document = PdfDocument.Open(input);
         if (selectedPage is <= 0 || selectedPage > document.NumberOfPages)
         {
@@ -104,11 +102,7 @@ public static class PdfTextCommands
         {
             cancellationToken.ThrowIfCancellationRequested();
             Page page = document.GetPage(number);
-            List<ComparisonInspection.Word> words = ComparisonInspection.OrderByLine(
-                page.GetWords(ComparisonInspection.WordExtractor)
-                    .Where(word => !string.IsNullOrWhiteSpace(word.Text))
-                    .Select(word => (page.Height - word.Letters[0].StartBaseLine.Y, ToDiagnosticWord(page, word)))
-            );
+            var words = PdfInspection.PageWords(page);
             result.Add(
                 new TextPage(
                     number,
@@ -120,29 +114,5 @@ public static class PdfTextCommands
             );
         }
         return result;
-    }
-
-    private static ComparisonInspection.Word ToDiagnosticWord(Page page, Word word)
-    {
-        // A rotated glyph needs all four corners for axis-aligned bounds.
-        PdfPoint[] corners =
-        [
-            .. word.Letters.SelectMany(letter =>
-                new[]
-                {
-                    letter.GlyphRectangleLoose.TopLeft,
-                    letter.GlyphRectangleLoose.TopRight,
-                    letter.GlyphRectangleLoose.BottomLeft,
-                    letter.GlyphRectangleLoose.BottomRight,
-                }
-            ),
-        ];
-        return new ComparisonInspection.Word(
-            word.Text,
-            corners.Min(point => point.X),
-            page.Height - corners.Max(point => point.Y),
-            corners.Max(point => point.X),
-            page.Height - corners.Min(point => point.Y)
-        );
     }
 }

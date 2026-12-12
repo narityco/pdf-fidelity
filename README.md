@@ -41,9 +41,10 @@ pdf-fidelity build results
 
 - `score` writes JSON with `referencePages`, `candidatePages`, `text`, `drift` and `ink`.
 - `compare` and `batch` create an offline report, PNG overlays, JPEG previews, text files, JSON word bounds and `metrics.tsv`.
-- `overlay` accepts optional DPI and a shared page limit. It defaults to 150 DPI and all shared pages.
+- `overlay` requires an empty output directory. It accepts optional DPI and a shared page limit. It defaults to 150 DPI and all shared pages.
 - `text` uses one-based page numbers. JSON bounds are in points from the top left. Omit both options for plain text across all pages.
 - `build` refreshes the report after you add `findings.json` in the output directory. It uses saved comparison data.
+- Cancellation returns exit code 130.
 - Differences are successful measurements. Invalid arguments and processing errors return nonzero exit codes.
 
 ### Check every page
@@ -53,6 +54,9 @@ It identifies missing pages and differences in page dimensions. Scores aggregate
 The default requires equal dimensions, 100% text and ink, and zero drift when measurable.
 Add `--relaxed` to require equal dimensions, at least 80% text agreement and at most 3 points of measurable drift.
 This mode still reports ink differences but ignores them for pass status.
+Check `textMeasurable` on each page. A value of `false` means neither page has extractable words.
+Two scans can pass relaxed mode even with 0% ink agreement. Inspect their overlays.
+A missing or failed pair has `textMeasurable: null`.
 Inspect the JSON status to decide whether to accept the results. A page processing error returns exit code 1.
 
 ### Compare multiple pairs
@@ -68,6 +72,7 @@ IDs accept ASCII letters, digits, hyphens and underscores.
 ```
 
 Each tab-separated metrics row contains `METRIC`, ID, reference pages, candidate pages, text percentage, drift and ink percentage.
+Scores retain precision in `metrics.tsv`. The report rounds them only for display.
 A drift value of `none` means no unique words matched. JSON uses `null`.
 The optional [findings format](skills/pdf-fidelity/SKILL.md) supports review notes.
 
@@ -89,7 +94,8 @@ await FidelityReport.CreateAsync([pair], "result");
 
 Use `PdfComparison.Compare(referenceBytes, candidateBytes)` for in-memory inputs.
 Use `PdfInspection` for reading-order words, XML bounds, text, letter colours and image resolution.
-Use `PageComparison.Split` and `PageComparison.ComparePages` for uncapped per-page measurements.
+Use `PageComparison.CompareDocuments` for uncapped measurements. It preserves layers and form appearances.
+Use `PageComparison.ComparePages` with existing one-page PDFs. Use `PageComparison.Split` only when you need separate files.
 Use `PdfPair.Read(path)` to load a batch and `FidelityReport.RebuildAsync(directory)` to add review notes.
 
 ## Interpret the results
@@ -102,7 +108,8 @@ Use `PdfPair.Read(path)` to load a batch and `FidelityReport.RebuildAsync(direct
 
 Scanned pages can score 100% on text when neither file has extractable words. Use the ink score and overlays.
 Inspect all pages when completeness matters. A perfect sampled score cannot establish identical documents.
-Overlays use media boxes and pad unequal page sizes with white. Text diagnostics also use media boxes.
+Scores, page checks, overlays and text diagnostics use media boxes. Overlays pad unequal page sizes with white.
+Measurements require the default PDF scale (`/UserUnit 1`). The `pages` command reports other scales as page errors.
 PDFs must open without a user password. Cropped, editing-restricted PDFs with optional-content layers require an unrestricted copy.
 
 The output includes document content. Review it before sharing. Only compare files you trust.

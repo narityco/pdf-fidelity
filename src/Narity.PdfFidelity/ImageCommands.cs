@@ -23,8 +23,11 @@ public static class ImageCommands
         Save(resized, destination, SKEncodedImageFormat.Jpeg, quality);
     }
 
-    public static void CreateImages(string work, IEnumerable<string>? ids)
+    public static void CreateImages(string work, IEnumerable<string>? ids) => CreateImages(work, ids, default);
+
+    public static void CreateImages(string work, IEnumerable<string>? ids, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         long total = 0;
         string target = Path.Combine(work, ids is null ? "corpusweb" : "web");
         Directory.CreateDirectory(target);
@@ -41,6 +44,7 @@ public static class ImageCommands
 
                 foreach (var view in Views)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string source = Path.Combine(work, "corpus", fields[2] + ".d", "page1-" + view.Name + ".png");
                     if (!File.Exists(source))
                     {
@@ -66,6 +70,7 @@ public static class ImageCommands
                             .Order(StringComparer.Ordinal)
                     )
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         string page = Path.GetFileName(source).Split('-')[0];
                         string output = Path.Combine(target, id + "-" + page + view.Suffix + ".jpg");
                         ResizeJpeg(source, output, 1000, 70);
@@ -104,8 +109,12 @@ public static class ImageCommands
         {
             throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
         }
-        using Stream referenceStream = PdfInput.OpenMediaBox(reference, pages, cancellationToken);
-        using Stream candidateStream = PdfInput.OpenMediaBox(candidate, pages, cancellationToken);
+        if (Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output).Any())
+        {
+            throw new IOException("Use an empty output directory to avoid mixing comparisons.");
+        }
+        using Stream referenceStream = PdfInput.OpenForMeasurement(reference, pages, cancellationToken);
+        using Stream candidateStream = PdfInput.OpenForMeasurement(candidate, pages, cancellationToken);
         int shared = Math.Min(
             Conversion.GetPageCount(referenceStream, leaveOpen: true),
             Conversion.GetPageCount(candidateStream, leaveOpen: true)
@@ -265,7 +274,11 @@ public static class ImageCommands
     {
         using SKImage image = SKImage.FromBitmap(bitmap);
         using SKData encoded = image.Encode(format, quality);
-        using FileStream destination = File.Create(path);
+        using FileStream destination = File.Open(
+            path,
+            format == SKEncodedImageFormat.Png ? FileMode.CreateNew : FileMode.Create,
+            FileAccess.Write
+        );
         encoded.SaveTo(destination);
     }
 }

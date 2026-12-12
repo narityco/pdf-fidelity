@@ -16,10 +16,17 @@ public static class FidelityCommands
     public static string MetricRow(PdfPair pair, Comparison comparison)
     {
         PdfPair.ValidateId(pair.Id);
-        string drift = comparison.Drift?.ToString("0.00", CultureInfo.InvariantCulture) ?? "none";
+        // Preserve the familiar fixed decimals where they represent the exact value.
+        static string Number(double value, int digits) =>
+            value.ToString(
+                Math.Round(value, digits) == value ? (digits == 1 ? "F1" : "F2") : "R",
+                CultureInfo.InvariantCulture
+            );
+
+        string drift = comparison.Drift is double distance ? Number(distance, 2) : "none";
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"METRIC\t{pair.Id}\t{comparison.ReferencePages}\t{comparison.CandidatePages}\t{comparison.Text:0.0}\t{drift}\t{comparison.Ink:0.0}"
+            $"METRIC\t{pair.Id}\t{comparison.ReferencePages}\t{comparison.CandidatePages}\t{Number(comparison.Text, 1)}\t{drift}\t{Number(comparison.Ink, 1)}"
         );
     }
 
@@ -62,6 +69,7 @@ public static class FidelityCommands
         CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
         PdfPair.Validate(reports);
         var metrics = ReadMetrics(work);
         var (rows, summary) = corpus ?? (new JsonArray(), new JsonObject());
@@ -102,6 +110,7 @@ public static class FidelityCommands
             samples.Add(sample);
             for (int page = 1; page <= pages; page++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 foreach (var view in views)
                 {
                     plates[FormattableString.Invariant($"{id}-{page}-{view.Key}")] = DataUri(
@@ -138,6 +147,7 @@ public static class FidelityCommands
                 }
 
                 gallery.Add(entry);
+                cancellationToken.ThrowIfCancellationRequested();
                 foreach (var view in views)
                 {
                     string path = Path.Combine(work, "corpusweb", fields[2] + view.Suffix + ".jpg");
@@ -161,6 +171,7 @@ public static class FidelityCommands
             Console.WriteLine("  note: no findings.json — the page ships without the findings section");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var payload = new JsonObject
         {
             ["plates"] = plates,

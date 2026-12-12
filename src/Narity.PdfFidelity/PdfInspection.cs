@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using PDFtoImage;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.DocumentLayoutAnalysis;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.PageSegmenter;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.ReadingOrderDetector;
@@ -38,24 +39,28 @@ public static class PdfInspection
 
     /// <summary>Returns each page's words in line order: lines from top to bottom by baseline, words from left to
     /// right. The order depends only on positions, not on how a segmenter groups words into blocks.</summary>
-    public static List<List<Word>> LineWords(byte[] pdf, int lastPage)
+    public static List<List<Word>> LineWords(byte[] pdf, int lastPage) =>
+        ReadLines(PdfInput.MediaBox(pdf, lastPage), lastPage);
+
+    internal static List<List<Word>> ReadLines(byte[] pdf, int lastPage, CancellationToken cancellationToken = default)
     {
         using PdfDocument document = PdfDocument.Open(pdf);
         int last = Math.Min(lastPage, document.NumberOfPages);
         var pages = new List<List<Word>>();
         for (int number = 1; number <= last; number++)
         {
-            Page page = document.GetPage(number);
-            pages.Add(
-                OrderByLine([
-                    .. page.GetWords(WordExtractor)
-                        .Where(word => !string.IsNullOrWhiteSpace(word.Text))
-                        .Select(word => (page.Height - word.Letters[0].StartBaseLine.Y, ToWord(page, word))),
-                ])
-            );
+            cancellationToken.ThrowIfCancellationRequested();
+            pages.Add(PageWords(document.GetPage(number)));
         }
         return pages;
     }
+
+    internal static List<Word> PageWords(Page page) =>
+        OrderByLine(
+            page.GetWords(WordExtractor)
+                .Where(word => !string.IsNullOrWhiteSpace(word.Text))
+                .Select(word => (page.Height - word.Letters[0].StartBaseLine.Y, ToWord(page, word)))
+        );
 
     /// <summary>Orders words by line. A line starts at the highest unassigned word and takes every word within
     /// <see cref="LineTolerance"/> of that first word's baseline. Each line then reads from left to right.</summary>
@@ -77,14 +82,30 @@ public static class PdfInspection
         return ordered;
     }
 
-    public static Word ToWord(Page page, UglyToad.PdfPig.Content.Word word) =>
-        new(
-            word.Text,
-            word.Letters.Min(letter => letter.GlyphRectangleLoose.Left),
-            page.Height - word.Letters.Max(letter => letter.GlyphRectangleLoose.Top),
-            word.Letters.Max(letter => letter.GlyphRectangleLoose.Right),
-            page.Height - word.Letters.Min(letter => letter.GlyphRectangleLoose.Bottom)
-        );
+    public static Word ToWord(Page page, UglyToad.PdfPig.Content.Word word)
+    {
+        double left = double.PositiveInfinity,
+            bottom = double.PositiveInfinity;
+        double right = double.NegativeInfinity,
+            top = double.NegativeInfinity;
+        foreach (Letter letter in word.Letters)
+        {
+            var box = letter.GlyphRectangleLoose;
+            Include(box.TopLeft);
+            Include(box.TopRight);
+            Include(box.BottomLeft);
+            Include(box.BottomRight);
+        }
+        return new Word(word.Text, left, page.Height - top, right, page.Height - bottom);
+
+        void Include(PdfPoint point)
+        {
+            left = Math.Min(left, point.X);
+            right = Math.Max(right, point.X);
+            bottom = Math.Min(bottom, point.Y);
+            top = Math.Max(top, point.Y);
+        }
+    }
 
     // A PDF can embed one font as several subsets (for example Latin and Greek glyphs).
     // A word must not split where its glyphs change subset.
@@ -94,30 +115,42 @@ public static class PdfInspection
             ? name[7..]
             : name;
 
+    public static List<PdfComparison.Gray> Rasterize(byte[] pdf, int pages) =>
+        Render(PdfInput.MediaBox(pdf, pages), pages);
+
+    internal static List<PdfComparison.Gray> Render(byte[] pdf, int pages)
+    {
+        var result = new List<PdfComparison.Gray>();
+        for (int page = 0; page < pages; page++)
+        {
+            result.Add(RenderPage(pdf, page));
+        }
+        return result;
+    }
+
     [SuppressMessage(
         "Interoperability",
         "CA1416",
         Justification = "The runtime guard limits PDFtoImage calls to supported macOS, Linux, and Windows hosts."
     )]
-    public static List<PdfComparison.Gray> Rasterize(byte[] pdf, int pages)
+    internal static PdfComparison.Gray RenderPage(byte[] pdf, int page)
     {
         using var stream = new MemoryStream(pdf);
-        var result = new List<PdfComparison.Gray>();
-        for (int page = 0; page < pages; page++)
-        {
-            using var bitmap =
-                OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() || OperatingSystem.IsWindows()
-                    ? Conversion.ToImage(stream, page: page, leaveOpen: true, options: new RenderOptions(Dpi: 72))
-                    : throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
-            byte[] pixels =
-            [
-                .. bitmap.Pixels.Select(color =>
-                    (byte)Math.Round(0.299 * color.Red + 0.587 * color.Green + 0.114 * color.Blue)
-                ),
-            ];
-            result.Add(new PdfComparison.Gray(bitmap.Width, bitmap.Height, pixels));
-        }
-        return result;
+        using var bitmap =
+            OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() || OperatingSystem.IsWindows()
+                ? Conversion.ToImage(
+                    stream,
+                    page: page,
+                    options: new RenderOptions(Dpi: 72, WithAnnotations: true, WithFormFill: true)
+                )
+                : throw new PlatformNotSupportedException("PDF rasterization requires macOS, Linux, or Windows.");
+        byte[] pixels =
+        [
+            .. bitmap.Pixels.Select(color =>
+                (byte)Math.Round(0.299 * color.Red + 0.587 * color.Green + 0.114 * color.Blue)
+            ),
+        ];
+        return new PdfComparison.Gray(bitmap.Width, bitmap.Height, pixels);
     }
 
     private static readonly UnsupervisedReadingOrderDetector ReadingOrder = new(
@@ -138,7 +171,7 @@ public static class PdfInspection
 
     public static List<List<Word>> Words(byte[] pdf, int firstPage = 1, int? lastPage = null)
     {
-        using PdfDocument document = PdfDocument.Open(pdf);
+        using PdfDocument document = PdfDocument.Open(PdfInput.MediaBox(pdf, lastPage));
         int last = Math.Min(lastPage ?? document.NumberOfPages, document.NumberOfPages);
         ArgumentOutOfRangeException.ThrowIfLessThan(firstPage, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(firstPage, document.NumberOfPages);
@@ -228,7 +261,7 @@ public static class PdfInspection
 
     public static List<Image> Images(byte[] pdf)
     {
-        using PdfDocument document = PdfDocument.Open(pdf);
+        using PdfDocument document = PdfDocument.Open(PdfInput.MediaBox(pdf, null));
         return
         [
             .. document
