@@ -541,6 +541,38 @@ public sealed class FidelityPdfTests : IDisposable
     }
 
     [Fact]
+    public async Task ReportKeepsSmallDifferencesAfterRebuild()
+    {
+        string Input(string name, string extra)
+        {
+            string marks = "0 0 510 700 re f " + extra + "\n";
+            return RawPdf(name, [
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >>",
+                FormattableString.Invariant($"<< /Length {marks.Length} >>\nstream\n{marks}endstream"),
+            ]);
+        }
+
+        var pair = new PdfPair("mark", Input("before", ""), Input("after", "530 2 5 5 re f"));
+        double ink = pair.Compare().Ink;
+        Assert.InRange(ink, 99.99, 99.9999);
+        string output = Path.Combine(_root, "report");
+        await FidelityReport.CreateAsync([pair], output);
+        Check();
+        await FidelityReport.RebuildAsync(output);
+        Check();
+
+        void Check()
+        {
+            string html = File.ReadAllText(Path.Combine(output, "fidelity.html"));
+            string payload = html.Split("type=\"application/json\">")[1].Split("</script>")[0];
+            using var json = JsonDocument.Parse(payload);
+            Assert.Equal(ink, json.RootElement.GetProperty("samples")[0].GetProperty("ink").GetDouble());
+        }
+    }
+
+    [Fact]
     public async Task PagesContinueAfterInvalidMiddlePage()
     {
         string input = RawPdf("invalid-rotation", [
