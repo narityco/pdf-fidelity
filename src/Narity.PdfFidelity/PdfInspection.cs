@@ -41,19 +41,21 @@ public static class PdfInspection
     /// <summary>Returns each page's words in line order: lines from top to bottom by baseline, words from left to
     /// right. The order depends only on positions, not on how a segmenter groups words into blocks.</summary>
     public static List<List<Word>> LineWords(byte[] pdf, int lastPage) =>
-        ReadLines(PdfInput.MediaBox(pdf, lastPage), lastPage);
+        ReadLines(PdfInput.MediaBox(pdf, lastPage), lastPage).ToList();
 
-    internal static List<List<Word>> ReadLines(byte[] pdf, int lastPage, CancellationToken cancellationToken = default)
+    internal static IEnumerable<List<Word>> ReadLines(
+        byte[] pdf,
+        int lastPage,
+        CancellationToken cancellationToken = default
+    )
     {
         using PdfDocument document = PdfDocument.Open(pdf);
         int last = Math.Min(lastPage, document.NumberOfPages);
-        var pages = new List<List<Word>>();
         for (int number = 1; number <= last; number++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            pages.Add(PageWords(document.GetPage(number)));
+            yield return PageWords(document.GetPage(number));
         }
-        return pages;
     }
 
     internal static List<Word> PageWords(Page page) =>
